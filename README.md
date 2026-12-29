@@ -13,7 +13,7 @@
   <a href="docs/building.md">Build</a>
 </p>
 
-<!-- screenshots -->
+<p align="center"><img src="images/desktop.gif" alt="A desktop customized with Desktyle" width="960"></p>
 
 ## Features
 
@@ -31,6 +31,28 @@ Each module has its own switch. Modules that are off are not loaded.
 - **Presets**: save and share your setup
 
 English and Spanish.
+
+## Screenshots
+
+| Aurora | Light |
+|---|---|
+| ![Aurora theme](images/desktop-aurora.png) | ![Light theme](images/desktop-light.png) |
+
+**Themes**
+
+![Changing themes](images/themes.gif)
+
+| Containers | Taskbar |
+|---|---|
+| ![Moving containers](images/containers.gif) | ![Taskbar panels](images/taskbar.gif) |
+
+| Start menu | Mouse effects |
+|---|---|
+| ![Searching in the start menu](images/start.gif) | ![Mouse effects](images/cursor.gif) |
+
+**Modules**
+
+![Module list](images/modules.png)
 
 ## Install
 
