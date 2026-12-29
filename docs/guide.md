@@ -1,0 +1,68 @@
+# Guide
+
+Open **Customize** from the Desktyle icon next to the clock. **Help**, inside it, shows every feature.
+
+## Containers
+
+| To | Do this |
+|---|---|
+| Move or resize | Drag the title or the edges |
+| Collapse | Double-click the title |
+| Create one | Right-click a container > Draw a new container |
+| Show a folder | Right-click > Add a live folder |
+| Make tabs | Drag one title onto another |
+| Search | Magnifier in the title |
+| Take an icon out | Drag it outside the container |
+| Resize icons | Ctrl + wheel |
+
+Files stay in your desktop folder. Dropping something onto a folder, a live folder or the Recycle Bin does move the file.
+
+### Rules
+
+Each container can collect files by category, file type or name. Separate patterns with commas:
+
+- `invoice`: the name contains it
+- `*.pdf`: the name matches
+- `!draft`: exclude
+
+Files you place by hand ignore the rules.
+
+## Shortcuts
+
+| Keys | Action |
+|---|---|
+| Ctrl + Alt + H | Hide or show everything |
+| Ctrl + Alt + Space | Bring to front |
+| Ctrl + Alt + E | Switch scene |
+| Ctrl + Alt + P | Private mode |
+| Ctrl + Alt + M | Start menu |
+| Ctrl + Z | Undo, in Customize |
+
+## Mail
+
+Works with Gmail, iCloud, Yahoo and other IMAP servers. Hotmail and Outlook are not supported yet.
+
+Use an app password, not your own ([create one for Gmail](https://myaccount.google.com/apppasswords)). Windows stores it in Credential Manager. Only sender, subject and date are read.
+
+## Music
+
+Shows what is playing in Spotify, YouTube Music and YouTube, or plays your own folder. **Real bass and treble** reads the system audio, and some antivirus programs report that as microphone use. It is off by default.
+
+## Wallpapers
+
+Wallpaper Engine scenes need Wallpaper Engine installed, but not running. Texts, clocks, rigged characters and scripts in scenes are not supported.
+
+Web wallpapers need `modulos\WebView2Loader.dll`, which is in the release.
+
+## Taskbar
+
+Desktyle hides the Windows taskbar and restores it on exit. Right-click an empty area > **Back to the Windows taskbar** to switch back.
+
+## Files
+
+`%APPDATA%\Desktyle` holds `desktyle.toml` (settings) and `copias` (backups).
+
+## Troubleshooting
+
+- **Desktop icons missing**: run `Desktyle.exe --restaurar-iconos`
+- **Windows taskbar missing**: open Desktyle again, or restart Explorer from Task Manager
