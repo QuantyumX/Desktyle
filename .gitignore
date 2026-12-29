@@ -1,0 +1,15 @@
+/target
+/dentro/target
+
+# Release signing key
+/publicar
+/actualizacion
+*.clave
+clave-privada*
+clave-publica.txt
+
+# Runtime files
+/anterior
+diagnostico.txt
+dentro.txt
+*.log
