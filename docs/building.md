@@ -1,17 +1,18 @@
 # Building
 
-Requires Windows and [Rust](https://rustup.rs).
+Requires [Rust](https://rustup.rs) and MinGW-w64. Works on Windows and Linux.
 
 ```
-cargo build --release
+rustup target add x86_64-pc-windows-gnu
+cargo build --release --target x86_64-pc-windows-gnu
 cargo test
 ```
 
-Rename `target\release\parcela.exe` to `Desktyle.exe` and put `fondos.exe` in a `modulos` folder next to it. Web wallpapers also need `WebView2Loader.dll` there, from [Microsoft.Web.WebView2](https://www.nuget.org/packages/Microsoft.Web.WebView2).
+This makes `desktyle.exe` and `fondos.exe`. Put `fondos.exe` in a `modulos` folder next to `desktyle.exe`. Web wallpapers also need `WebView2Loader.dll` there, from [Microsoft.Web.WebView2](https://www.nuget.org/packages/Microsoft.Web.WebView2).
 
 ## Layout
 
-Names in the code are in Spanish. `parcela` was the project's first name.
+Names in the code are in Spanish.
 
 | Path | Contents |
 |---|---|

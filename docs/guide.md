@@ -2,6 +2,8 @@
 
 Open **Customize** from the Desktyle icon next to the clock. **Help**, inside it, shows every feature.
 
+After installing, only **Containers** and a clock widget are on. Turn on the rest in **Modules**.
+
 ## Containers
 
 | To | Do this |
@@ -26,6 +28,10 @@ Each container can collect files by category, file type or name. Separate patter
 - `!draft`: exclude
 
 Files you place by hand ignore the rules.
+
+## Colors
+
+**General look** sets the theme and colors for everything. Hover, press and selection use Windows blue. To use the accent color instead, turn off **Press and select in Windows blue**.
 
 ## Shortcuts
 

@@ -17,7 +17,7 @@
 
 ## Features
 
-Each module has its own switch. Modules that are off are not loaded.
+Each module has its own switch. Modules that are off are not loaded. A new install starts with containers and a clock.
 
 - **Containers**: group desktop icons in boxes, with rules, tabs and search
 - **Widgets**: clock, calendar, music, system monitor, diagnostics, mail, Bluetooth batteries
