@@ -346,12 +346,10 @@ mod fuente {
     use windows::core::{Interface, Result, GUID};
     use windows::Media::Control::*;
     use windows::Storage::Streams::DataReader;
-    use windows::Win32::Graphics::Imaging::*;
     use windows::Win32::Media::Audio::Endpoints::IAudioMeterInformation;
     use windows::Win32::Media::Audio::*;
     use windows::Win32::System::Com::*;
     use windows::Win32::System::Threading::*;
-    use windows::Win32::UI::Shell::SHCreateMemStream;
 
     pub struct Captura {
         salida: IMMDevice,
@@ -766,7 +764,7 @@ mod fuente {
                 self.intentos -= 1;
                 match leer_portada(&p) {
                     Ok(b) if b != self.bytes => {
-                        self.portada = decodificar(&b).ok().map(Arc::new);
+                        self.portada = super::super::iconos::de_memoria(&b, 320).ok().map(Arc::new);
                         self.bytes = b;
                     }
                     Err(_) if self.intentos == 0 => (self.portada, self.bytes) = (None, vec![]),
@@ -786,28 +784,6 @@ mod fuente {
         let mut b = vec![0; n as usize];
         l.ReadBytes(&mut b)?;
         if b.is_empty() { Err(E_FAIL.into()) } else { Ok(b) }
-    }
-
-    fn decodificar(b: &[u8]) -> Result<Imagen> {
-        const MAX: u32 = 320;
-        unsafe {
-            let f: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_ALL)?;
-            let s = SHCreateMemStream(Some(b)).ok_or(E_OUTOFMEMORY)?;
-            let d = f.CreateDecoderFromStream(&s, std::ptr::null(), WICDecodeMetadataCacheOnDemand)?;
-            let cuadro = d.GetFrame(0)?;
-            let (mut w, mut h) = (0, 0);
-            cuadro.GetSize(&mut w, &mut h)?;
-            let k = (MAX as f32 / w.max(h).max(1) as f32).min(1.);
-            let (w, h) = (((w as f32 * k) as u32).max(1), ((h as f32 * k) as u32).max(1));
-            let e = f.CreateBitmapScaler()?;
-            e.Initialize(&cuadro, w, h, WICBitmapInterpolationModeFant)?;
-            let c = f.CreateFormatConverter()?;
-            c.Initialize(&e, &GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, None, 0., WICBitmapPaletteTypeCustom)?;
-            let mut px = vec![0u8; (w * h * 4) as usize];
-            c.CopyPixels(std::ptr::null(), w * 4, &mut px)?;
-            let px = px.chunks_exact(4).map(|p| u32::from_le_bytes([p[0], p[1], p[2], p[3]])).collect();
-            Ok(Imagen { w: w as i32, h: h as i32, px })
-        }
     }
 }
 

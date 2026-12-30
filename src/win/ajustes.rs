@@ -317,6 +317,7 @@ enum Accion {
     Importar,
     ColorSuelto(u8, Rect),
     ElegirFondo,
+    Bloqueo(super::bloqueo::Pide),
     CarpetaDeFondos,
     ElegirCarpeta(u32),
     Eliminar(u32),
@@ -628,7 +629,7 @@ fn cuadro(h: HWND, e: Entrada, dc: Option<HDC>) {
                     if a.fondos.biblioteca.is_none() {
                         a.fondos.buscar(&a.cfg.general.carpetas_de_fondos);
                     }
-                    pagina_fondos(&mut ui, &mut a.cfg, &mut a.fondos, &mut a.iconos, &mut acciones)
+                    pagina_fondos(&mut ui, &mut a.cfg, &mut a.fondos, &mut a.iconos, a.hwnd, &mut acciones)
                 }
                 Seccion::Emergentes => emergentes(&mut ui, &mut a.cfg, &mut j.ejemplo, &mut acciones),
                 Seccion::Tareas => {
@@ -1893,7 +1894,19 @@ fn emergentes(ui: &mut Ui, cfg: &mut Config, ejemplo: &mut Datos, ac: &mut Vec<A
             a.de_windows.remove(i);
         }
     }
-    if a.algo() && a.sitio.is_none() {
+    if a.teclas {
+        ui.titulo("Mayúsculas y números");
+        ui.sal ^= 1 << 42;
+        let k = &mut a.de_teclas;
+        if k.sitio.is_none() {
+            ui.segmentos("Borde de la pantalla", &mut k.abajo, &[(false, "Arriba"), (true, "Abajo")]);
+            ui.segmentos("Lado", &mut k.lado, &[(Alineacion::Izquierda, "Izquierda"), (Alineacion::Centro, "Centro"), (Alineacion::Derecha, "Derecha")]);
+        }
+        ui.deslizador("Tamaño", &mut k.tamano, 70, 160, " %");
+        ui.deslizador("Tiempo a la vista", &mut k.segundos, 1, 15, " s");
+        ui.sal ^= 1 << 42;
+    }
+    if a.otros() && a.sitio.is_none() {
         ui.titulo("Sitio de los avisos");
         ui.sal ^= 1 << 41;
         ui.segmentos("Borde de la pantalla", &mut a.abajo, &[(false, "Arriba"), (true, "Abajo")]);
@@ -1904,7 +1917,7 @@ fn emergentes(ui: &mut Ui, cfg: &mut Config, ejemplo: &mut Datos, ac: &mut Vec<A
     if e.sitios.is_some() {
         match ui.botones(&[("Personalizar posición", true), ("Volver al borde de la pantalla", false)]) {
             Some(0) => ac.push(Accion::ColocarEmergentes),
-            Some(_) => (e.sitios, e.avisos.sitio) = (None, None),
+            Some(_) => e.sin_sitios(),
             None => {}
         }
     } else {
@@ -2183,6 +2196,13 @@ fn menu_de_inicio(ui: &mut Ui, cfg: &mut Config, ok: bool, ac: &mut Vec<Accion>)
     ui.interruptor("Botón en la barra de tareas", "Activa también la tira de Desktyle en la barra.", &mut cfg.barra.activa);
     ui.titulo("Contenido");
     ui.interruptor("Últimas usadas", "", &mut i.frecuentes);
+    ui.interruptor("Buscar opciones de Windows", "", &mut i.opciones);
+    ui.titulo("Teléfono");
+    ui.interruptor("Enseñar el teléfono al lado", "Con los datos de Enlace Móvil.", &mut i.movil);
+    if i.movil {
+        ui.segmentos("Lado del teléfono", &mut i.movil_izquierda, &[(true, "Izquierda"), (false, "Derecha")]);
+        ui.interruptor("Avisos recientes", "", &mut i.movil_avisos);
+    }
     ui.titulo("Lado");
     let lados = [(Alineacion::Izquierda, t("Izquierda")), (Alineacion::Centro, t("Centro")), (Alineacion::Derecha, t("Derecha"))];
     let (k, p, ancho) = (ui.s, ui.p, (ui.w - 24) / 3);
@@ -2804,7 +2824,12 @@ fn configuracion(ui: &mut Ui, cfg: &mut Config, (texto, se_puede): (String, bool
     let g = &mut cfg.general;
     ui.titulo("Configuración");
     ui.interruptor("Animaciones", "", &mut g.animaciones);
-    ui.segmentos("Modo", &mut g.modo, &MODOS);
+    ui.segmentos("Modo de Desktyle", &mut g.modo, &MODOS);
+    let (antes, mut suyo) = (modo::de_windows(), modo::de_windows());
+    ui.segmentos("Modo de Windows", &mut suyo, &[(Some(true), "Oscuro"), (Some(false), "Claro")]);
+    if let Some(oscuro) = suyo.filter(|_| suyo != antes) {
+        modo::poner_en_windows(oscuro);
+    }
     ui.segmentos("Idioma", &mut g.idioma, &[(Idioma::Windows, "Automático"), (Idioma::Espanol, "Español"), (Idioma::Ingles, "English")]);
     ui.titulo("Actualizaciones");
     ui.interruptor("Avisar cuando haya una versión nueva", "Solo avisa: no instala nada sin preguntarte.", &mut cfg.actualizar.avisar);
@@ -2819,6 +2844,7 @@ fn configuracion(ui: &mut Ui, cfg: &mut Config, (texto, se_puede): (String, bool
 
 fn comentarios(ui: &mut Ui, c: &Comentario, ac: &mut Vec<Accion>) {
     ui.titulo("Feedback");
+    ui.nota("Sugerencias y errores: todo lo que cuentes ayuda a mejorar Desktyle.");
     ui.nota("Solo se envía lo que escribas y la versión del programa.");
     let r = ui.r(ui.x, ui.y, ui.w, 200);
     let clic = ui.zona("comentario", r);
@@ -2978,11 +3004,12 @@ fn escenas(ui: &mut Ui, cfg: &mut Config, ac: &mut Vec<Accion>) {
     }
 }
 
-fn pagina_fondos(ui: &mut Ui, cfg: &mut Config, m: &mut Fondos, iconos: &mut Iconos, ac: &mut Vec<Accion>) {
+fn pagina_fondos(ui: &mut Ui, cfg: &mut Config, m: &mut Fondos, iconos: &mut Iconos, ventana: HWND, ac: &mut Vec<Accion>) {
     let (f, carpetas) = (&mut cfg.fondo, &mut cfg.general.carpetas_de_fondos);
     ui.titulo("Fondo animado");
     if !super::fondos::instalado() {
-        ui.nota("Falta modulos\\fondos.exe. Sin él no hay fondos.");
+        ui.nota("Falta modulos\\fondos.exe. Sin él no hay fondos animados.");
+        ac.extend(m.bloqueo.pagina(ui, ventana, iconos).map(Accion::Bloqueo));
         return;
     }
     ui.interruptor("Activado", "", &mut f.activo);
@@ -3000,6 +3027,8 @@ fn pagina_fondos(ui: &mut Ui, cfg: &mut Config, m: &mut Fondos, iconos: &mut Ico
     if crate::biblioteca::es_escena(&f.archivo) {
         ui.interruptor("Efectos de la escena", "", &mut f.efectos);
     }
+
+    ac.extend(m.bloqueo.pagina(ui, ventana, iconos).map(Accion::Bloqueo));
 
     let y = ui.y;
     ui.titulo("Tus fondos");
@@ -3081,7 +3110,7 @@ fn rejilla_de_fondos(ui: &mut Ui, v: &[crate::biblioteca::Fondo], f: &mut Fondo,
         ui.sal = sal + 1 + i as u64;
         let radio = 10. * ui.s;
         ui.l.caja(r, radio, ui.p.tarjeta, 255);
-        if let Some(img) = iconos.pedir(&k.vista, px, super::iconos::TAL_CUAL) {
+        if let Some(img) = iconos.pedir(&k.vista, px, super::iconos::FOTO) {
             ui.l.imagen_redonda(&img, r.x + (r.w - img.w) / 2, r.y + (r.h - img.h) / 2, radio);
         }
         let puesto = f.activo && f.archivo == k.ruta;
@@ -3405,6 +3434,7 @@ fn ejecutar(h: HWND, a: Accion) {
                 editar(|c| (c.fondo.archivo, c.fondo.activo) = (r, true));
             }
         }
+        Accion::Bloqueo(p) => super::bloqueo::atender(h, p),
         Accion::CarpetaDeFondos => {
             if let Some(r) = archivos::elegir_carpeta(h) {
                 editar(|c| {

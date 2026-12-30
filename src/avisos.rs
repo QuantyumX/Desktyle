@@ -66,6 +66,46 @@ impl Cola {
     }
 }
 
+/// Some programs hand Windows the same notice twice, less than a second apart.
+#[derive(Default)]
+pub struct Repetidos {
+    v: Vec<(u64, String, String, String)>,
+}
+
+impl Repetidos {
+    pub fn es(&mut self, ms: u64, app: &str, a: &Aviso) -> bool {
+        const JUNTOS: u64 = 1500;
+        self.v.retain(|x| x.0.abs_diff(ms) <= JUNTOS);
+        let ya = self.v.iter().any(|x| (&*x.1, &x.2, &x.3) == (app, &a.titulo, &a.texto));
+        if !ya {
+            self.v.push((ms, app.into(), a.titulo.clone(), a.texto.clone()));
+        }
+        ya
+    }
+}
+
+/// The latest notices for the report: when, from which program and whether the text repeats, never the text.
+#[derive(Default)]
+pub struct Registro {
+    v: Vec<(u64, String, u64, &'static str)>,
+}
+
+impl Registro {
+    /// `ms` is the time of day in milliseconds, UTC.
+    pub fn anotar(&mut self, ms: u64, app: &str, texto: &str, que: &'static str) {
+        use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
+        self.v.push((ms, app.into(), BuildHasherDefault::<DefaultHasher>::default().hash_one(texto), que));
+        if self.v.len() > 16 {
+            self.v.remove(0);
+        }
+    }
+
+    pub fn informe(&self) -> String {
+        let cual = |h: u64| self.v.iter().position(|x| x.2 == h).map_or(0, |i| i + 1);
+        self.v.iter().map(|(ms, app, h, que)| format!("\r\n  {:02}:{:02}:{:06.3} {app}, texto {}, {que}", ms / 3_600_000, ms / 60_000 % 60, (ms % 60_000) as f32 / 1000., cual(*h))).collect()
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Energia {
     Enchufado,
@@ -134,6 +174,25 @@ mod pruebas {
         assert!(!c.caducar(800));
         assert_eq!(c.sacar(0).unwrap().titulo, "tres");
         assert!(c.sacar(7).is_none() && c.caducar(900) && c.vacia());
+    }
+
+    #[test]
+    fn el_mismo_aviso_dos_veces_seguidas() {
+        let mut r = Repetidos::default();
+        let hola = a("1", "hola");
+        assert!(!r.es(10_000, "Discord", &hola) && r.es(10_935, "Discord", &hola));
+        assert!(!r.es(10_940, "Otro", &hola) && !r.es(10_950, "Discord", &a("2", "adiós")));
+        assert!(!r.es(12_000, "Discord", &hola));
+    }
+
+    #[test]
+    fn el_registro_no_guarda_textos() {
+        let mut r = Registro::default();
+        r.anotar(3_661_500, "Discord", "hola", "nuestra");
+        r.anotar(3_662_000, "Movil", "hola", "de Windows");
+        assert_eq!(r.informe(), "\r\n  01:01:01.500 Discord, texto 1, nuestra\r\n  01:01:02.000 Movil, texto 1, de Windows");
+        (0..40).for_each(|i| r.anotar(i, "x", &i.to_string(), "callada"));
+        assert_eq!(r.informe().lines().count(), 17);
     }
 
     #[test]

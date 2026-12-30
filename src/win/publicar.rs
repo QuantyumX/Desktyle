@@ -6,6 +6,7 @@ use super::util::*;
 use super::{archivos, firma, fondos};
 use crate::actualizar::*;
 use crate::idioma::{t, tf};
+use crate::instalador;
 use std::path::PathBuf;
 use windows::Win32::Foundation::HWND;
 
@@ -108,28 +109,26 @@ fn preparar_archivos() -> Option<PathBuf> {
     let privada = firma::leer()?;
     let programa = std::fs::read(junto_al_programa(PROGRAMA)?).ok()?;
     let una = |nombre: &str, b: &[u8]| Some(Archivo { nombre: nombre.into(), largo: b.len(), sha256: a_hex(&firma::huella(b)?) });
-    let mut f = Ficha { version: VERSION.into(), archivos: vec![una(PROGRAMA, &programa)?] };
-    let modulo = fondos::contenido();
-    if let Some(m) = &modulo {
-        f.archivos.push(una(MODULO, m)?);
-    }
+    let modulo = fondos::contenido()?;
+    let junto = instalador::JUNTO.iter().map(|n| Some((n.to_string(), std::fs::read(junto_al_programa(n)?).ok()?))).collect::<Option<Vec<_>>>()?;
+    let instalar = instalador::empaquetar(&programa, &junto);
+    instalador::abrir(&instalar)?;
+    let f = Ficha { version: VERSION.into(), archivos: vec![una(PROGRAMA, &programa)?, una(MODULO, &modulo)?, una(instalador::NOMBRE, &instalar)?] };
     let cuerpo = escribir(&f);
     let ficha = con_firma(&cuerpo, &firma::firmar(&privada, cuerpo.as_bytes())?);
     leer(ficha.as_bytes(), |d, s| firma::vale(firma::publica(&privada), d, s))?;
     let d = c.join("para-subir");
     std::fs::create_dir_all(&d).ok()?;
     std::fs::write(d.join(PROGRAMA), &programa).ok()?;
-    let mut todo = vec![(format!("Desktyle/{PROGRAMA}"), programa)];
-    for n in ["LICENSE.txt", "THIRD-PARTY.txt"] {
-        todo.extend(std::fs::read(junto_al_programa(n)?).ok().map(|b| (format!("Desktyle/{n}"), b)));
+    std::fs::write(d.join(MODULO), &modulo).ok()?;
+    std::fs::write(d.join(instalador::NOMBRE), instalar).ok()?;
+    // Left by versions that were shared as a ZIP.
+    for r in std::fs::read_dir(&d).ok()?.flatten().map(|e| e.path()) {
+        let n = r.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        if n.starts_with("Desktyle-") && n.ends_with(".zip") {
+            let _ = std::fs::remove_file(r);
+        }
     }
-    if let Some(m) = modulo {
-        std::fs::write(d.join(MODULO), &m).ok()?;
-        todo.push((format!("Desktyle/modulos/{MODULO}"), m));
-        let web = "modulos/WebView2Loader.dll";
-        todo.push((format!("Desktyle/{web}"), std::fs::read(junto_al_programa(web)?).ok()?));
-    }
-    std::fs::write(d.join(format!("Desktyle-{VERSION}.zip")), crate::zip::escribir(&todo)).ok()?;
     std::fs::write(d.join(FICHA), ficha).ok()?;
     Some(d)
 }
@@ -137,7 +136,7 @@ fn preparar_archivos() -> Option<PathBuf> {
 pub fn preparar() {
     match preparar_archivos() {
         Some(d) => archivos::abrir(&d.to_string_lossy()),
-        None => aviso("No se ha podido preparar", "Falta la clave o Windows no ha dejado escribir en la carpeta «publicar»."),
+        None => aviso("No se ha podido preparar", "Falta la clave, algún archivo de Desktyle o permiso para escribir en la carpeta «publicar»."),
     }
 }
 

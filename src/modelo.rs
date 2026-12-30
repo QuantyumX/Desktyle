@@ -326,12 +326,30 @@ pub struct Avisos {
     pub abajo: bool,
     pub lado: Alineacion,
     pub sitio: Option<Sitio>,
+    /// Caps and Num Lock, in a window of their own.
+    pub de_teclas: DeTeclas,
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+#[serde(default)]
+pub struct DeTeclas {
+    pub abajo: bool,
+    pub lado: Alineacion,
+    pub sitio: Option<Sitio>,
+    pub segundos: i32,
+    pub tamano: i32,
+}
+
+impl Default for DeTeclas {
+    fn default() -> Self {
+        DeTeclas { abajo: true, lado: Alineacion::Centro, sitio: None, segundos: 2, tamano: 100 }
+    }
 }
 
 impl Default for Avisos {
     fn default() -> Self {
         let de_windows = ["Microsoft.WindowsAlarms_8wekyb3d8bbwe!App", "Microsoft.YourPhone_8wekyb3d8bbwe!App"].map(String::from).to_vec();
-        Avisos { notificaciones: false, de_windows, teclas: false, brillo: false, energia: false, unidades: false, internet: false, bluetooth: false, abajo: true, lado: Alineacion::Derecha, sitio: None }
+        Avisos { notificaciones: false, de_windows, teclas: false, brillo: false, energia: false, unidades: false, internet: false, bluetooth: false, abajo: true, lado: Alineacion::Derecha, sitio: None, de_teclas: DeTeclas::default() }
     }
 }
 
@@ -342,6 +360,11 @@ impl Avisos {
 
     pub fn algo(&self) -> bool {
         self.clone().todos().iter().any(|x| **x)
+    }
+
+    /// Any that is not about keys.
+    pub fn otros(&self) -> bool {
+        Avisos { teclas: false, ..self.clone() }.algo()
     }
 
     pub fn apagar(&mut self) {
@@ -385,6 +408,13 @@ pub struct Sitio {
     pub pantalla: String,
     pub x: i32,
     pub y: i32,
+}
+
+impl Emergente {
+    /// Everything back to the edge of the screen.
+    pub fn sin_sitios(&mut self) {
+        (self.sitios, self.avisos.sitio, self.avisos.de_teclas.sitio) = (None, None, None);
+    }
 }
 
 impl Default for Emergente {
@@ -464,6 +494,12 @@ pub struct Inicio {
     pub alto: i32,
     pub como_parcelas: bool,
     pub frecuentes: bool,
+    /// The search also finds Windows settings.
+    pub opciones: bool,
+    /// The phone panel, with what Phone Link writes for the Windows menu.
+    pub movil: bool,
+    pub movil_izquierda: bool,
+    pub movil_avisos: bool,
     pub fijadas: Vec<String>,
     pub usos: BTreeMap<String, u32>,
     pub ultimas: BTreeMap<String, u64>,
@@ -481,6 +517,10 @@ impl Default for Inicio {
             alto: 620,
             como_parcelas: false,
             frecuentes: true,
+            opciones: true,
+            movil: false,
+            movil_izquierda: false,
+            movil_avisos: true,
             fijadas: vec![],
             usos: BTreeMap::new(),
             ultimas: BTreeMap::new(),
@@ -1335,7 +1375,7 @@ impl Default for Estilo {
             fondo_final: Color(38, 44, 66),
             degradado: true,
             hacia: Hacia::Abajo,
-            opacidad: 78,
+            opacidad: 90,
             redondeo: 14,
             reposo: 100,
             borde: Color(255, 255, 255),
@@ -1484,6 +1524,13 @@ impl Config {
         if self.modulos.ventanas { &self.ventanas } else { NADA.get_or_init(Ventanas::default) }
     }
 
+    /// What a new user gets. A file that lacks these keys keeps them off.
+    pub fn recien_instalado() -> Config {
+        let mut c = Config::default();
+        (c.general.iniciar_con_windows, c.fondo.activo, c.iconos.activo) = (true, true, true);
+        c
+    }
+
     pub fn usar_inicio(&mut self, si: bool) {
         self.inicio.activo = si;
         if !si {
@@ -1554,6 +1601,8 @@ impl Config {
         self.fondo.volumen = self.fondo.volumen.clamp(0, 100);
         self.emergente.segundos = self.emergente.segundos.clamp(1, 15);
         self.emergente.tamano = self.emergente.tamano.clamp(70, 160);
+        let k = &mut self.emergente.avisos.de_teclas;
+        (k.segundos, k.tamano) = (k.segundos.clamp(1, 15), k.tamano.clamp(70, 160));
         self.emergente.cruz_tamano = self.emergente.cruz_tamano.clamp(6, 18);
         self.emergente.cruz_fuerza = self.emergente.cruz_fuerza.clamp(10, 100);
         for e in [&mut self.ventanas.abrir, &mut self.ventanas.restaurar, &mut self.ventanas.minimizar] {
@@ -1893,6 +1942,28 @@ mod pruebas {
         let sin = c.escribir().replace("toque_windows = true\n", "");
         assert!(c.general.toque_windows && !Config::leer(&sin).unwrap().general.toque_windows);
         assert!(!c.emergente.musica && !c.emergente.volumen && !c.emergente.avisos.algo());
+    }
+
+    #[test]
+    fn recien_instalado_trae_cuatro_modulos() {
+        let c = Config::recien_instalado();
+        assert!(c.general.iniciar_con_windows && c.modulos.contenedores && c.modulos.widgets && c.fondo.activo && c.iconos.activo);
+        assert!(!c.tareas.activo && !c.barra.activa && !c.inicio.activo && !c.dock.activo && !c.cursores.activo && !c.sonidos.activo);
+        assert!(!c.emergente.musica && !c.emergente.volumen && !c.emergente.avisos.algo() && !c.ventanas.algo());
+        assert_eq!(Config::leer(&c.escribir()).unwrap(), c);
+        assert!(!Config::leer("").unwrap().general.iniciar_con_windows);
+    }
+
+    #[test]
+    fn las_teclas_van_aparte() {
+        let mut c = Config::leer("[emergente.avisos]\nteclas = true\nlado = \"izquierda\"\n").unwrap();
+        let a = &c.emergente.avisos;
+        assert!(a.algo() && !a.otros() && a.de_teclas == DeTeclas::default());
+        c.emergente.avisos.de_teclas.segundos = 99;
+        c.sanear();
+        assert_eq!(c.emergente.avisos.de_teclas.segundos, 15);
+        c.emergente.avisos.brillo = true;
+        assert!(c.emergente.avisos.otros());
     }
 
     #[test]

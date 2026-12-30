@@ -3,10 +3,13 @@
 use crate::modelo::Modo;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use windows::core::{w, PCSTR, PCWSTR};
-use windows::Win32::Foundation::HWND;
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE};
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32};
 use windows::Win32::System::Registry::*;
+use windows::Win32::UI::WindowsAndMessaging::{SendMessageTimeoutW, HWND_BROADCAST, SMTO_ABORTIFHUNG, WM_SETTINGCHANGE};
+
+const CLAVE: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize");
 
 static OSCURO: AtomicBool = AtomicBool::new(true);
 static EN_MENUS: AtomicU8 = AtomicU8::new(2);
@@ -23,11 +26,30 @@ pub fn barra_clara() -> bool {
     dato(w!("SystemUsesLightTheme")) == Some(1)
 }
 
+/// None when programs and the taskbar don't match.
+pub fn de_windows() -> Option<bool> {
+    (windows_oscuro() != barra_clara()).then(windows_oscuro)
+}
+
+/// The same two values that Windows' Settings writes, and the notice that makes open programs follow.
+pub fn poner_en_windows(oscuro: bool) {
+    let v = (!oscuro as u32).to_le_bytes();
+    unsafe {
+        for n in [w!("AppsUseLightTheme"), w!("SystemUsesLightTheme")] {
+            let _ = RegSetKeyValueW(HKEY_CURRENT_USER, CLAVE, n, REG_DWORD.0, Some(v.as_ptr().cast()), 4);
+        }
+    }
+    // A program that doesn't answer would hold us up.
+    std::thread::spawn(|| unsafe {
+        let que = w!("ImmersiveColorSet");
+        SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, WPARAM(0), LPARAM(que.0 as isize), SMTO_ABORTIFHUNG, 1000, None);
+    });
+}
+
 fn dato(nombre: PCWSTR) -> Option<u32> {
     let (mut v, mut n) = (0u32, 4u32);
     let r = unsafe {
-        let clave = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize");
-        RegGetValueW(HKEY_CURRENT_USER, clave, nombre, RRF_RT_REG_DWORD, None, Some(&mut v as *mut _ as *mut _), Some(&mut n))
+        RegGetValueW(HKEY_CURRENT_USER, CLAVE, nombre, RRF_RT_REG_DWORD, None, Some(&mut v as *mut _ as *mut _), Some(&mut n))
     };
     r.is_ok().then_some(v)
 }

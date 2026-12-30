@@ -1,6 +1,7 @@
 //! Taskbar layout, and the messages programs send for their tray icons.
 
 use crate::geometria::Rect;
+use std::time::Duration;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Cosa {
@@ -288,6 +289,41 @@ pub fn conexion(todos: &[Adaptador], mejor: Option<u32>, nivel: i32) -> Conexion
     Conexion { por, sin_internet: por != Red::Nada && matches!(nivel, 1 | 2 | 4) }
 }
 
+/// Programs answer the request once, and Explorer's bar can get in front right then. Our own icon tells if the answers arrive here.
+pub struct Repaso {
+    edad: Duration,
+    toca: Duration,
+    espera: Duration,
+    tapada: bool,
+}
+
+const PRISA: Duration = Duration::from_millis(250);
+const CALMA: Duration = Duration::from_secs(1);
+const TOPE: Duration = Duration::from_secs(600);
+
+impl Repaso {
+    pub const fn nuevo() -> Repaso {
+        Repaso { edad: Duration::ZERO, toca: Duration::from_secs(2), espera: Duration::from_secs(2), tapada: false }
+    }
+
+    pub fn cada(&self) -> Duration {
+        if self.edad < Duration::from_secs(60) { PRISA } else { CALMA }
+    }
+
+    /// True when the icons have to be requested again. Each time it waits longer.
+    pub fn pasa(&mut self, tapada: bool, llega_el_mio: bool) -> bool {
+        self.edad += self.cada();
+        self.tapada |= tapada;
+        if self.edad < self.toca || llega_el_mio && !self.tapada {
+            return false;
+        }
+        self.espera = (self.espera * 2).min(TOPE);
+        self.toca = self.edad + self.espera;
+        self.tapada = false;
+        true
+    }
+}
+
 #[cfg(test)]
 mod pruebas {
     use super::*;
@@ -457,5 +493,25 @@ mod pruebas {
         assert_eq!(llevar(&c, &s, 0, 330), Some(vec![1, 2, 0, 3]), "salta el grupo entero");
         assert_eq!(llevar(&c, &s, 1, 250), None, "entre las suyas no cambia");
         assert_eq!(llevar(&c, &s, 2, 20), Some(vec![1, 2, 0, 3]), "va con las suyas");
+    }
+
+    fn cuando(segundos: u64, tapada: impl Fn(Duration) -> bool, mio: impl Fn(Duration) -> bool) -> Vec<u64> {
+        let (mut r, mut v) = (Repaso::nuevo(), vec![]);
+        while r.edad < Duration::from_secs(segundos) {
+            let e = r.edad;
+            if r.pasa(tapada(e), mio(e)) {
+                v.push(r.edad.as_secs());
+            }
+        }
+        v
+    }
+
+    #[test]
+    fn pide_los_iconos_hasta_que_llegan() {
+        assert!(cuando(3600, |_| false, |_| true).is_empty());
+        assert_eq!(cuando(60, |_| false, |_| false), [2, 6, 14, 30]);
+        assert_eq!(cuando(3600, |_| false, |e| e.as_secs() >= 3), [2]);
+        assert_eq!(cuando(3600, |e| e.as_secs() == 40, |_| true), [40, 44]);
+        assert!(cuando(86_400, |_| true, |_| true).len() < 160);
     }
 }

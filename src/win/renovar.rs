@@ -161,6 +161,12 @@ fn sustituir(base: &Path, nueva: &Path, archivos: &[PathBuf]) -> std::io::Result
     Ok(())
 }
 
+pub fn ruta_de(ventana: HWND) -> String {
+    let mut pid = 0;
+    unsafe { GetWindowThreadProcessId(ventana, Some(&mut pid)) };
+    unsafe { super::dock::archivo_de(pid) }
+}
+
 pub fn relevar(ventana: HWND, forzar: bool) -> bool {
     unsafe {
         let mut pid = 0;

@@ -52,6 +52,7 @@ pub struct Fondos {
     pub biblioteca: Option<Vec<Fuente>>,
     pub el_de_alli: Option<String>,
     pub abierto: bool,
+    pub bloqueo: super::bloqueo::Bloqueo,
 }
 
 impl Fondos {
@@ -169,19 +170,7 @@ fn puestos_alli() -> Vec<String> {
 }
 
 fn wallpaper_engine_abierto() -> bool {
-    use windows::Win32::System::Diagnostics::ToolHelp::*;
-    unsafe {
-        let Ok(lista) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return false };
-        let mut p = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
-        let mut sigue = Process32FirstW(lista, &mut p).is_ok();
-        let mut esta = false;
-        while sigue && !esta {
-            esta = matches!(super::util::de_z(&p.szExeFile).to_lowercase().as_str(), "wallpaper32.exe" | "wallpaper64.exe");
-            sigue = Process32NextW(lista, &mut p).is_ok();
-        }
-        let _ = CloseHandle(lista);
-        esta
-    }
+    super::util::programa_abierto(&["wallpaper32.exe", "wallpaper64.exe"]).is_some()
 }
 
 pub fn a_la_vista(f: &Fondo) -> Vec<String> {

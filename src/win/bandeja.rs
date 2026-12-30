@@ -5,8 +5,8 @@ use super::iconos::de_icono;
 use super::util::de_z;
 use crate::geometria::Rect;
 use crate::lienzo::Imagen;
-use crate::tareas::{self, Aviso};
-use std::cell::Cell;
+use crate::tareas::{self, Aviso, Repaso};
+use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use windows::core::{w, PCWSTR, PWSTR};
@@ -38,7 +38,16 @@ pub struct Icono {
 static ICONOS: Mutex<Vec<Icono>> = Mutex::new(vec![]);
 static LADO: AtomicU32 = AtomicU32::new(16);
 
-thread_local!(static AVISAR: Cell<(isize, u32)> = const { Cell::new((0, 0)) });
+static PEDIDAS: AtomicU32 = AtomicU32::new(0);
+
+thread_local! {
+    static AVISAR: Cell<(isize, u32)> = const { Cell::new((0, 0)) };
+    static REPASO: RefCell<Repaso> = const { RefCell::new(Repaso::nuevo()) };
+}
+
+pub fn informe() -> String {
+    format!("pedidos {} veces", PEDIDAS.load(Ordering::Relaxed))
+}
 
 fn con<R>(f: impl FnOnce(&mut Vec<Icono>) -> R) -> R {
     f(&mut ICONOS.lock().unwrap_or_else(|e| e.into_inner()))
@@ -76,6 +85,7 @@ impl Bandeja {
         std::thread::spawn(move || unsafe {
             let _ = PeekMessageW(&mut MSG::default(), None, WM_USER, WM_USER, PM_NOREMOVE);
             AVISAR.set((v, mensaje));
+            REPASO.set(Repaso::nuevo());
             let h = crear(marco);
             let _ = tx.send(GetCurrentThreadId());
             let Some(h) = h else { return };
@@ -96,21 +106,37 @@ unsafe fn crear(r: Rect) -> Option<HWND> {
     let h = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, CLASE, PCWSTR::null(), WS_POPUP, r.x, r.y, r.w, r.h, None, None, Some(yo), None).ok()?;
     let _ = ChangeWindowMessageFilterEx(h, WM_COPYDATA, MSGFLT_ALLOW, None);
     delante(h);
-    SetTimer(Some(h), T_DELANTE, 1000, None);
-    let _ = SendNotifyMessageW(HWND_BROADCAST, RegisterWindowMessageW(w!("TaskbarCreated")), WPARAM(0), LPARAM(0));
+    SetTimer(Some(h), T_DELANTE, Repaso::nuevo().cada().as_millis() as u32, None);
+    pedir();
     Some(h)
 }
 
-unsafe fn delante(h: HWND) {
-    if FindWindowW(CLASE, PCWSTR::null()).is_ok_and(|p| p != h) {
+unsafe fn pedir() {
+    PEDIDAS.fetch_add(1, Ordering::Relaxed);
+    let _ = SendNotifyMessageW(HWND_BROADCAST, RegisterWindowMessageW(w!("TaskbarCreated")), WPARAM(0), LPARAM(0));
+}
+
+/// Tells if another one was in front.
+unsafe fn delante(h: HWND) -> bool {
+    let tapada = FindWindowW(CLASE, PCWSTR::null()).is_ok_and(|p| p != h);
+    if tapada {
         let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOSENDCHANGING);
     }
+    tapada
 }
 
 unsafe extern "system" fn proceso(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match m {
         WM_TIMER => {
-            delante(h);
+            let tapada = delante(h);
+            let mio = con(|v| v.iter().any(|i| i.ventana == AVISAR.get().0));
+            let (antes, otra_vez, ahora) = REPASO.with_borrow_mut(|r| (r.cada(), r.pasa(tapada, mio), r.cada()));
+            if antes != ahora {
+                SetTimer(Some(h), T_DELANTE, ahora.as_millis() as u32, None);
+            }
+            if otra_vez {
+                pedir();
+            }
             LRESULT(0)
         }
         WM_COPYDATA => {

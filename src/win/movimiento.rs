@@ -74,6 +74,13 @@ pub fn marco(l: &mut Lienzo, r: Rect, e: &Estilo, escala: f32, solo_titulo: bool
     }
 }
 
+impl Cinta {
+    /// Two frames in the same window move together.
+    pub fn juntar(&mut self, otra: Cinta) {
+        self.puntos.extend(otra.puntos);
+    }
+}
+
 fn pintar(px: &mut [u32], c: &Cinta) {
     let (cual, a, b, vuelta) = c.estilo;
     let f = fase(vuelta);

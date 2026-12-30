@@ -7,8 +7,8 @@ use super::tareas::SIGNOS;
 use super::texto::{Texto, Tipo};
 use super::util::*;
 use super::{animar, aparatos, archivos, colocar, con, dock, panel, tareas, App, M_AVISO};
-use crate::avisos::{self, Aviso, Cola, Dibujo, Energia};
-use crate::geometria::{en_hueco, esc, Rect};
+use crate::avisos::{self, Aviso, Cola, Dibujo, Energia, Registro, Repetidos};
+use crate::geometria::{esquivar, en_hueco, esc, Rect};
 use crate::idioma::{t, tf};
 use crate::lienzo::{Imagen, Lienzo};
 use crate::modelo::*;
@@ -45,6 +45,7 @@ const DE_RED: usize = 2;
 
 static LLEGAN: Mutex<Vec<Aviso>> = Mutex::new(vec![]);
 static AJENAS: Mutex<Vec<String>> = Mutex::new(vec![]);
+static REGISTRO: Mutex<Option<Registro>> = Mutex::new(None);
 static ESCUCHA: AtomicU8 = AtomicU8::new(0);
 static VISTAS: AtomicU32 = AtomicU32::new(0);
 static FALLO: AtomicU32 = AtomicU32::new(0);
@@ -170,6 +171,17 @@ fn leer(n: &UserNotification) -> Option<(String, Aviso)> {
     Some((app, Aviso { clave: format!("n{id}"), dibujo, de, titulo, texto, nivel: None, abre: ruta, id: Some(id) }))
 }
 
+fn cuando(n: &UserNotification) -> u64 {
+    n.CreationTime().map_or_else(|_| ahora(), |t| t.UniversalTime as u64 / 10_000)
+}
+
+fn anotar(n: &UserNotification, app: &str, a: &Aviso, que: &'static str) {
+    let ms = cuando(n) % 86_400_000;
+    if let Ok(mut r) = REGISTRO.lock() {
+        r.get_or_insert_default().anotar(ms, app, &a.texto, que);
+    }
+}
+
 fn escuchar(ventana: isize, llega: Receiver<u32>) {
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
@@ -178,6 +190,7 @@ fn escuchar(ventana: isize, llega: Receiver<u32>) {
     let _ = l.as_ref().ok().and_then(|l| l.RequestAccessAsync().ok()?.join().ok());
     let mut vistas: Option<HashSet<u32>> = None;
     let mut suya_hasta = 0;
+    let mut repetidos = Repetidos::default();
     loop {
         let mira = || -> windows::core::Result<Vec<UserNotification>> {
             let l = l.as_ref().map_err(|e| e.clone())?;
@@ -189,15 +202,24 @@ fn escuchar(ventana: isize, llega: Receiver<u32>) {
         let (como, espera) = match mira() {
             Ok(v) => {
                 let ids: HashSet<u32> = v.iter().filter_map(|n| n.Id().ok()).collect();
+                if vistas.is_none() {
+                    v.iter().filter_map(|n| Some((n, leer(n)?))).for_each(|(n, (app, a))| anotar(n, &app, &a, "de antes"));
+                }
                 let antes = vistas.replace(ids.clone()).unwrap_or(ids);
-                let nuevas: Vec<_> = v.iter().filter(|n| n.Id().is_ok_and(|i| !antes.contains(&i))).filter_map(leer).collect();
+                let nuevas: Vec<_> = v.iter().filter(|n| n.Id().is_ok_and(|i| !antes.contains(&i))).filter_map(|n| Some((n, leer(n)?))).collect();
                 VISTAS.fetch_add(nuevas.len() as u32, Ordering::Relaxed);
                 let silencio = !nuevas.is_empty() && en_silencio();
-                for (app, a) in nuevas {
+                for (n, (app, a)) in nuevas {
                     if AJENAS.lock().is_ok_and(|v| v.contains(&app)) {
+                        anotar(n, &app, &a, "de Windows");
                         suya_hasta = ahora() + 3000;
+                    } else if repetidos.es(cuando(n), &app, &a) {
+                        anotar(n, &app, &a, "repetida");
                     } else if !silencio && !callada(&app) {
+                        anotar(n, &app, &a, "de Desktyle");
                         mandar(ventana, a);
+                    } else {
+                        anotar(n, &app, &a, "callada");
                     }
                 }
                 if ahora() < suya_hasta || suya_hasta > 0 && esta_avisando() {
@@ -238,7 +260,7 @@ pub fn informe() -> String {
         2 => "sin permiso".to_string(),
         _ => format!("error {:08X}", FALLO.load(Ordering::Relaxed)),
     };
-    format!("{como}, {} nuevas, la de Windows {}", VISTAS.load(Ordering::Relaxed), if ESCONDIDO.load(Ordering::Relaxed) { "escondida" } else { "sin esconder" })
+    format!("{como}, {} nuevas, la de Windows {}", VISTAS.load(Ordering::Relaxed), if ESCONDIDO.load(Ordering::Relaxed) { "escondida" } else { "sin esconder" }) + &REGISTRO.lock().ok().and_then(|r| Some(r.as_ref()?.informe())).unwrap_or_default()
 }
 
 struct VeRed(HANDLE);
@@ -375,8 +397,12 @@ struct Fila {
     cerrar: Rect,
 }
 
+/// The two windows: every notice, and the one for Caps and Num Lock.
+const GENERAL: usize = 0;
+const TECLAS: usize = 1;
+
 #[derive(Default)]
-pub struct Avisos {
+struct Ventana {
     cola: Cola,
     hwnd: Option<HWND>,
     marco: Rect,
@@ -384,6 +410,11 @@ pub struct Avisos {
     sobre: Option<Parte>,
     raton: Option<(i32, i32)>,
     sujeto: bool,
+}
+
+#[derive(Default)]
+pub struct Avisos {
+    ventanas: [Ventana; 2],
     escucha: Option<Escucha>,
     red: Option<VeRed>,
     con_red: Option<bool>,
@@ -395,13 +426,16 @@ pub struct Avisos {
 
 impl Avisos {
     pub fn rutas(&self) -> impl Iterator<Item = &str> {
-        self.cola.vista().filter_map(|a| if let Dibujo::De(r) = &a.dibujo { Some(r.as_str()) } else { None })
+        self.ventanas.iter().flat_map(|v| v.cola.vista()).filter_map(|a| if let Dibujo::De(r) = &a.dibujo { Some(r.as_str()) } else { None })
     }
 }
 
+const DE_LA_TECLA: &str = "tecla";
+
 fn medir(v: &[&Aviso], txt: &mut Texto, e: &Estilo, k: f32, c: &Emergente) -> (i32, i32, Vec<Fila>) {
     let s = |v| esc(v, k);
-    let (m, ic, w) = (s(14), s(36), s(360));
+    let (m, ic) = (s(14), s(36));
+    let w = s(if v.iter().all(|a| a.clave == DE_LA_TECLA) { 296 } else { 360 });
     let aspa = if c.cruz == Cruz::Nunca { 0 } else { s(c.cruz_tamano + 11) };
     let tx = m + ic + s(12);
     let tw = w - tx - m - if aspa > 0 { aspa + s(4) } else { 0 };
@@ -491,11 +525,15 @@ pub fn ejemplo() -> Aviso {
     Aviso { de: "Desktyle".into(), ..Aviso::del_equipo("prueba", '\u{EA8F}', t("Así se ven los avisos").into(), t("Con el ratón encima se quedan.").into(), "") }
 }
 
+pub fn ejemplo_de_teclas() -> Aviso {
+    Aviso::del_equipo(DE_LA_TECLA, '\u{E8E9}', t("Mayúsculas activadas").into(), String::new(), "")
+}
+
 pub fn ejemplos() -> [Aviso; 7] {
     let e = |g, titulo: String, texto: String| Aviso::del_equipo("", g, titulo, texto, "");
     [
         Aviso { de: "WhatsApp".into(), ..e('\u{E8BD}', t("Una amiga").into(), t("¿Quedamos el sábado?").into()) },
-        e('\u{E8E9}', t("Mayúsculas activadas").into(), String::new()),
+        ejemplo_de_teclas(),
         Aviso { nivel: Some(0.7), ..e('\u{E706}', tf("Brillo al {} %", &[&70]), String::new()) },
         e('\u{E85F}', t("Cargador conectado").into(), tf("Batería al {} %", &[&54])),
         e('\u{E88E}', "USB (E:)".into(), tf("{} libres de {}", &[&"12 GB", &"32 GB"])),
@@ -515,8 +553,9 @@ pub fn muestra(txt: &mut Texto, cfg: &Config, k: f32, a: &Aviso) -> Imagen {
     img
 }
 
-pub fn de_siempre(c: &crate::modelo::Avisos, a: Rect, w: i32, h: i32, k: f32) -> Rect {
-    let como = Emergente { abajo: c.abajo, lado: c.lado, ..Default::default() };
+pub fn de_siempre(c: &crate::modelo::Avisos, teclas: bool, a: Rect, w: i32, h: i32, k: f32) -> Rect {
+    let (abajo, lado) = if teclas { (c.de_teclas.abajo, c.de_teclas.lado) } else { (c.abajo, c.lado) };
+    let como = Emergente { abajo, lado, ..Default::default() };
     super::emergente::de_siempre(&como, a, w, h, k)
 }
 
@@ -572,7 +611,7 @@ impl App {
                     (true, false) => "Teclado numérico desactivado",
                 });
                 let signo = if numeros { '\u{E8EF}' } else { '\u{E8E9}' };
-                self.avisar(Aviso::del_equipo("tecla", signo, titulo.into(), String::new(), ""));
+                self.avisar(Aviso::del_equipo(DE_LA_TECLA, signo, titulo.into(), String::new(), ""));
             }
             DE_RED => unsafe {
                 SetTimer(Some(self.hwnd), T_RED, 2500, None);
@@ -640,36 +679,52 @@ impl App {
         if colocar::abierto() || no_molestar() {
             return;
         }
-        let hasta = ahora() + self.cfg.emergente.segundos.max(1) as u64 * 1000;
-        self.avisos.cola.meter(a, hasta);
-        self.avisos_pintar();
+        let (c, i) = (&self.cfg.emergente, if a.clave == DE_LA_TECLA { TECLAS } else { GENERAL });
+        let segundos = if i == TECLAS { c.avisos.de_teclas.segundos } else { c.segundos };
+        self.avisos.ventanas[i].cola.meter(a, ahora() + segundos.max(1) as u64 * 1000);
+        self.avisos_pintar(i);
     }
 
     pub fn avisos_prueba(&mut self) {
         let c = &self.cfg.emergente.avisos;
+        let (teclas, otros) = (c.teclas, c.otros());
         if c.notificaciones && ESCUCHA.load(Ordering::Relaxed) == 1 {
             self.globo("Así se ven los avisos", t("Con el ratón encima se quedan."));
-        } else if c.algo() {
+        } else if otros {
             self.avisar(ejemplo());
+        }
+        if teclas {
+            self.avisar(ejemplo_de_teclas());
         }
     }
 
-    pub fn avisos_pintar(&mut self) {
-        let a = &mut self.avisos;
+    pub fn avisos_repintar(&mut self) {
+        (0..2).filter(|i| self.avisos.ventanas[*i].hwnd.is_some()).collect::<Vec<_>>().into_iter().for_each(|i| self.avisos_pintar(i));
+    }
+
+    fn avisos_pintar(&mut self, i: usize) {
+        let mut otros = self.emergente.a_la_vista();
+        otros.extend(self.avisos.ventanas.iter().take(i).filter(|v| v.hwnd.is_some()).map(|v| v.marco));
+        let a = &mut self.avisos.ventanas[i];
         if a.cola.vacia() {
-            return self.avisos_cerrar();
+            return self.avisos_cerrar(i);
         }
         let c = &self.cfg.emergente;
-        let sitio = c.avisos.sitio.as_ref();
+        let (sitio, tamano) = if i == TECLAS { (c.avisos.de_teclas.sitio.as_ref(), c.avisos.de_teclas.tamano) } else { (c.avisos.sitio.as_ref(), c.tamano) };
         let Some(m) = pantalla_de(&self.monitores, sitio.map_or("", |s| &s.pantalla)) else { return };
-        let (e, k) = (estilo(&self.cfg), m.escala * c.tamano as f32 / 100.);
+        let (e, k) = (estilo(&self.cfg), m.escala * tamano as f32 / 100.);
         let v: Vec<&Aviso> = a.cola.vista().collect();
         let (w, h, filas) = medir(&v, &mut self.texto, &e, k, c);
         let marco = match sitio {
             Some(s) => en_hueco(m.area, w, h, (s.x, s.y)),
-            None => de_siempre(&c.avisos, m.area, w, h, k),
+            None => de_siempre(&c.avisos, i == TECLAS, m.area, w, h, k),
         };
         let nueva = a.hwnd.is_none();
+        let marco = match (i, nueva) {
+            (TECLAS, true) => esquivar(marco, &otros, m.area, esc(8, k)),
+            (TECLAS, false) => esquivar(Rect { y: a.marco.y, ..marco }, &otros, m.area, esc(8, k)),
+            _ => marco,
+        };
         if nueva {
             let x = WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST;
             a.hwnd = unsafe { CreateWindowExW(x, CLASE, w!("Desktyle"), WS_POPUP, 0, 0, 10, 10, None, None, None, None).ok() };
@@ -699,8 +754,12 @@ impl App {
         movimiento::seguir(ventana, cinta, buf, marco, 255);
     }
 
-    pub fn avisos_cerrar(&mut self) {
-        let a = &mut self.avisos;
+    pub fn avisos_cerrar_todos(&mut self) {
+        (0..2).for_each(|i| self.avisos_cerrar(i));
+    }
+
+    fn avisos_cerrar(&mut self, i: usize) {
+        let a = &mut self.avisos.ventanas[i];
         let Some(h) = a.hwnd.take() else { return };
         (a.sobre, a.zonas) = Default::default();
         a.cola = Cola::default();
@@ -711,8 +770,8 @@ impl App {
         self.podar_iconos();
     }
 
-    fn avisos_raton(&mut self) {
-        let a = &mut self.avisos;
+    fn avisos_raton(&mut self, i: usize) {
+        let a = &mut self.avisos.ventanas[i];
         let p = cursor();
         if a.raton.is_some_and(|r| r != (p.x, p.y)) {
             a.raton = None;
@@ -723,8 +782,9 @@ impl App {
         }
         let sobre = if dentro { a.zonas.iter().find(|z| z.1.contiene(p.x - a.marco.x, p.y - a.marco.y)).map(|z| z.0) } else { None };
         let cambia = std::mem::replace(&mut a.sobre, sobre) != sobre;
-        if a.cola.caducar(ahora()) || cambia {
-            self.avisos_pintar();
+        let tapado = i == TECLAS && self.emergente.a_la_vista().iter().any(|r| r.pisa(&a.marco));
+        if a.cola.caducar(ahora()) || cambia || tapado {
+            self.avisos_pintar(i);
         }
     }
 }
@@ -750,11 +810,11 @@ fn ir(a: &Aviso) {
     }
 }
 
-fn pulsar(p: Parte) {
+fn pulsar(v: usize, p: Parte) {
     let (Parte::Cuerpo(i) | Parte::Cerrar(i)) = p;
     let quien = con(|a| {
-        let x = a.avisos.cola.sacar(i);
-        a.avisos_pintar();
+        let x = a.avisos.ventanas[v].cola.sacar(i);
+        a.avisos_pintar(v);
         if let (Parte::Cuerpo(_), Some(id), Some(e)) = (p, x.as_ref().and_then(|x| x.id), &a.avisos.escucha) {
             let _ = e.0.send(id);
         }
@@ -767,33 +827,34 @@ fn pulsar(p: Parte) {
 
 fn menu_de(h: HWND, i: usize) {
     let app = con(|a| {
-        let x = a.avisos.cola.vista().nth(i).filter(|x| x.id.is_some())?;
+        let x = a.avisos.ventanas[GENERAL].cola.vista().nth(i).filter(|x| x.id.is_some())?;
         x.abre.strip_prefix("shell:AppsFolder\\").map(str::to_string)
     });
     let Some(app) = app.flatten() else { return };
-    con(|a| a.avisos.sujeto = true);
+    con(|a| a.avisos.ventanas[GENERAL].sujeto = true);
     let elige = menu::mostrar(h, vec![item("Dejar los de esta app a Windows", ())]);
-    con(|a| a.avisos.sujeto = false);
+    con(|a| a.avisos.ventanas[GENERAL].sujeto = false);
     if elige.is_some() {
         super::editar(|c| c.emergente.avisos.de_windows.push(app));
         con(|a| {
-            a.avisos.cola.sacar(i);
-            a.avisos_pintar();
+            a.avisos.ventanas[GENERAL].cola.sacar(i);
+            a.avisos_pintar(GENERAL);
         });
     }
 }
 
 pub unsafe extern "system" fn proceso(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    let en = || con(|a| a.avisos.zonas.iter().find(|z| z.1.contiene(lp.0 as i16 as i32, (lp.0 >> 16) as i16 as i32)).map(|z| z.0)).flatten();
+    let Some(v) = con(|a| a.avisos.ventanas.iter().position(|v| v.hwnd == Some(h))).flatten() else { return DefWindowProcW(h, m, wp, lp) };
+    let en = || con(|a| a.avisos.ventanas[v].zonas.iter().find(|z| z.1.contiene(lp.0 as i16 as i32, (lp.0 >> 16) as i16 as i32)).map(|z| z.0)).flatten();
     match m {
         WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
         WM_ERASEBKGND => return LRESULT(1),
         WM_TIMER | WM_MOUSEMOVE => {
-            con(|a| a.avisos_raton());
+            con(|a| a.avisos_raton(v));
         }
-        WM_LBUTTONUP => en().into_iter().for_each(pulsar),
+        WM_LBUTTONUP => en().into_iter().for_each(|p| pulsar(v, p)),
         WM_RBUTTONUP => {
-            if let Some(Parte::Cuerpo(i)) = en() {
+            if let (GENERAL, Some(Parte::Cuerpo(i))) = (v, en()) {
                 menu_de(h, i);
             }
         }

@@ -1,6 +1,6 @@
 //! Start menu window.
 
-use super::movimiento;
+use super::{movil, movimiento};
 use super::menu::{self, item, Op};
 use super::tareas::SIGNOS;
 use super::texto::Tipo;
@@ -12,6 +12,7 @@ use crate::idioma::{t, tf};
 use crate::inicio::{self, Programa};
 use crate::lienzo::Lienzo;
 use crate::modelo::*;
+use crate::opciones;
 use crate::reglas::Elemento;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -35,19 +36,21 @@ const T_SOLTAR: usize = 2;
 
 const MARGEN: i32 = 20;
 const ALTO_BUSCADOR: i32 = 44;
-const ALTO_PIE: i32 = 56;
+pub const ALTO_PIE: i32 = 56;
 const ALTO_TITULO: i32 = 34;
 const ALTO_CABECERA: i32 = 40;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Cosa {
     Programa(usize),
+    Opcion(usize),
     Carpeta(usize),
     Energia(Energia),
     Ajustes,
     Ficha(usize),
     Atras,
     Abrir,
+    Movil(movil::Parte),
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -132,11 +135,19 @@ pub struct Inicio {
     programas: Vec<Programa>,
     ultimas: HashMap<String, u64>,
     llegan: Option<Receiver<Vec<Programa>>>,
+    halladas: RefCell<(String, Vec<usize>)>,
+    /// Windows' own list, only while something is typed.
+    extras: std::cell::OnceCell<Vec<opciones::Extra>>,
     texto: String,
     bajado: i32,
     elegido: usize,
     sobre: Option<Cosa>,
     marco: Rect,
+    /// Where the menu itself and the phone go, inside `marco`.
+    menu: Rect,
+    panel: Option<Rect>,
+    pub movil: Option<movil::Telefono>,
+    pub movil_llega: Option<Receiver<movil::Telefono>>,
     escala: f32,
     cinta: Option<movimiento::Cinta>,
     cursor_visible: bool,
@@ -266,7 +277,7 @@ impl Inicio {
     fn lista(&self) -> Rect {
         let m = self.s(MARGEN);
         let y = m + self.s(ALTO_BUSCADOR) + self.s(8) + if self.vista.is_some() { self.s(ALTO_CABECERA) } else { 0 };
-        Rect::new(m, y, self.marco.w - 2 * m, self.marco.h - self.s(ALTO_PIE) - y)
+        Rect::new(m, y, self.menu.w - 2 * m, self.marco.h - self.s(ALTO_PIE) - y)
     }
 
     fn icono(&self, c: &crate::modelo::Inicio) -> i32 {
@@ -280,7 +291,8 @@ impl Inicio {
         let n = if lado == c.icono { c.columnas.clamp(3, 10).min(tope) } else { (zona.w / self.s(lado + 16)).max(2) };
         let (w, h) = (zona.w / n, self.s(lado + 54));
         let mut p = Plano { titulos: vec![], celdas: vec![], alto: 0 };
-        let mut seccion = |titulo: &'static str, v: Vec<usize>| {
+        let suya = if self.vista.is_some() { Cosa::Ficha } else { Cosa::Programa };
+        let mut seccion = |titulo: &'static str, cosa: fn(usize) -> Cosa, v: Vec<usize>| {
             if v.is_empty() {
                 return;
             }
@@ -288,50 +300,69 @@ impl Inicio {
                 p.titulos.push((titulo, p.alto));
                 p.alto += self.s(ALTO_TITULO);
             }
+            // Settings have long names: one per row.
+            let (n, w, h) = if matches!(cosa(0), Cosa::Opcion(_)) { (1, zona.w, self.s(36)) } else { (n, w, h) };
             for (i, x) in v.iter().enumerate() {
-                let x = if self.vista.is_some() { Cosa::Ficha(*x) } else { Cosa::Programa(*x) };
                 let (col, fila) = (i as i32 % n, i as i32 / n);
-                p.celdas.push((x, Rect::new(col * w, p.alto + fila * h, w, h)));
+                p.celdas.push((cosa(*x), Rect::new(col * w, p.alto + fila * h, w, h)));
             }
             p.alto += (v.len() as i32 + n - 1) / n * h + self.s(8);
         };
         if let Some(v) = &self.vista {
-            seccion("", if self.texto.trim().is_empty() { (0..v.fichas.len()).collect() } else { inicio::buscar(&v.fichas, &self.texto, &Default::default()) });
+            seccion("", suya, if self.texto.trim().is_empty() { (0..v.fichas.len()).collect() } else { inicio::buscar(&v.fichas, &self.texto, &Default::default()) });
             return p;
         }
         if !self.texto.trim().is_empty() {
-            seccion("Resultados", inicio::buscar(&self.programas, &self.texto, &c.usos));
+            let suyos = inicio::buscar(&self.programas, &self.texto, &c.usos);
+            let opciones = if c.opciones { self.opciones(&suyos) } else { vec![] };
+            seccion("Resultados", suya, suyos);
+            seccion("Opciones de Windows", Cosa::Opcion, opciones);
             return p;
         }
         let donde = |r: &String| self.programas.iter().position(|q| q.ruta == *r);
-        seccion("Fijadas", c.fijadas.iter().filter_map(donde).collect());
+        seccion("Fijadas", suya, c.fijadas.iter().filter_map(donde).collect());
         if c.frecuentes {
             let cuando = |r: &str| {
                 let suya = r.strip_prefix(APPS).and_then(|id| self.ultimas.get(&id.to_lowercase()));
                 suya.max(c.ultimas.get(r)).copied().unwrap_or(0)
             };
-            seccion("Últimas usadas", inicio::recientes(&self.programas, cuando, &c.usos, n as usize));
+            seccion("Últimas usadas", suya, inicio::recientes(&self.programas, cuando, &c.usos, n as usize));
         }
-        seccion("Todas", (0..self.programas.len()).collect());
+        seccion("Todas", suya, (0..self.programas.len()).collect());
         p
+    }
+
+    /// Leaves out what is already among the programs. Remembers the last search.
+    fn opciones(&self, suyos: &[usize]) -> Vec<usize> {
+        let mut g = self.halladas.borrow_mut();
+        if g.0 != self.texto {
+            *g = (self.texto.clone(), opciones::buscar(&self.texto, crate::idioma::ingles(), self.extras.get_or_init(super::opciones::lista)));
+        }
+        let ya = |i: &usize| suyos.iter().any(|p| self.programas[*p].nombre == self.opcion(*i).0);
+        g.1.iter().filter(|i| !ya(i)).copied().collect()
+    }
+
+    /// Name, sign and how to open it.
+    fn opcion(&self, i: usize) -> (&str, char, &str) {
+        opciones::una(i, crate::idioma::ingles(), self.extras.get().map_or(&[], |v| v))
     }
 
     fn pie(&self) -> Vec<(Cosa, Rect)> {
         let (m, lado) = (self.s(MARGEN), self.s(36));
         let y = self.marco.h - self.s(ALTO_PIE) + (self.s(ALTO_PIE) - lado) / 2;
         let mut v = vec![];
-        let mut x = self.marco.w - m;
+        let mut x = self.menu.w - m;
         for (e, _) in ENERGIAS.iter().rev() {
             x -= lado;
             v.push((Cosa::Energia(*e), Rect::new(x, y, lado, lado)));
             x -= self.s(4);
         }
         let b = self.s(ALTO_BUSCADOR);
-        v.push((Cosa::Ajustes, Rect::new(self.marco.w - m - b, m, b, b)));
+        v.push((Cosa::Ajustes, Rect::new(self.menu.w - m - b, m, b, b)));
         if self.vista.is_some() {
             let y = m + b + self.s(8);
             v.push((Cosa::Atras, Rect::new(m, y, lado, lado)));
-            v.push((Cosa::Abrir, Rect::new(self.marco.w - m - lado, y, lado, lado)));
+            v.push((Cosa::Abrir, Rect::new(self.menu.w - m - lado, y, lado, lado)));
         }
         let ancho = ((x - m) / CARPETAS.len() as i32).min(self.s(118));
         for i in 0..CARPETAS.len() {
@@ -341,6 +372,10 @@ impl Inicio {
     }
 
     fn en(&self, c: &crate::modelo::Inicio, x: i32, y: i32) -> Option<Cosa> {
+        if let (Some(r), Some(m)) = (self.panel.filter(|r| r.contiene(x, y)), &self.movil) {
+            return movil::en(m, r, self.escala, c.movil_avisos, x, y).map(Cosa::Movil);
+        }
+        let x = x - self.menu.x;
         if let Some((q, _)) = self.pie().into_iter().find(|(_, r)| r.contiene(x, y)) {
             return Some(q);
         }
@@ -352,8 +387,17 @@ impl Inicio {
     }
 }
 
+const HUECO_MOVIL: i32 = 8;
+
+struct Sitio {
+    marco: Rect,
+    menu: Rect,
+    panel: Option<Rect>,
+    escala: f32,
+}
+
 impl App {
-    fn inicio_sitio(&self) -> Option<(Rect, f32)> {
+    fn inicio_sitio(&self) -> Option<Sitio> {
         let raton = cursor();
         let suyo = self.monitores.iter().find(|m| m.area.contiene(raton.x, raton.y));
         let mut m = suyo.or(self.monitores.iter().find(|m| m.principal)).or(self.monitores.first())?.clone();
@@ -364,14 +408,23 @@ impl App {
         let c = &self.cfg.inicio;
         let s = |v| esc(v, m.escala);
         let hueco = s(12);
-        let ancho = (s(2 * MARGEN) + c.columnas.clamp(3, 10) * s(c.icono + 52)).min(m.area.w - 2 * hueco);
+        // With the phone beside it, the menu gets a little narrower.
+        let (aire, movil) = if c.movil { (42, s(movil::ANCHO + HUECO_MOVIL)) } else { (52, 0) };
+        let menu = (s(2 * MARGEN) + c.columnas.clamp(3, 10) * s(c.icono + aire)).min(m.area.w - 2 * hueco - movil);
+        let ancho = menu + movil;
         let alto = s(c.alto).min(m.area.h - 2 * hueco);
         let x = match c.lado {
             Alineacion::Izquierda => m.area.x + hueco,
             Alineacion::Centro => m.area.x + (m.area.w - ancho) / 2,
             Alineacion::Derecha => m.area.der() - hueco - ancho,
         };
-        Some((Rect::new(x, m.area.aba() - hueco - alto, ancho, alto), m.escala))
+        let izquierda = c.movil && c.movil_izquierda;
+        Some(Sitio {
+            marco: Rect::new(x, m.area.aba() - hueco - alto, ancho, alto),
+            menu: Rect::new(if izquierda { movil } else { 0 }, 0, menu, alto),
+            panel: c.movil.then(|| Rect::new(if izquierda { 0 } else { ancho - s(movil::ANCHO) }, 0, s(movil::ANCHO), alto)),
+            escala: m.escala,
+        })
     }
 
     fn inicio_alternar(&mut self) -> Option<HWND> {
@@ -379,11 +432,15 @@ impl App {
             self.inicio_cerrar();
             return None;
         }
-        let (marco, escala) = self.inicio_sitio()?;
+        let Sitio { marco, menu, panel, escala } = self.inicio_sitio()?;
         let h = unsafe { CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST, CLASE, &super::util::ancho(t("Menú de inicio")), WS_POPUP, 0, 0, 10, 10, None, None, None, None).ok()? };
         let programas = std::mem::take(&mut self.inicio.programas);
         let vivos = std::mem::take(&mut self.inicio.vivos);
-        self.inicio = Inicio { hwnd: Some(h), programas, vivos, marco, escala, cursor_visible: true, ultimas: if self.cfg.inicio.frecuentes { ultimas() } else { Default::default() }, ..Default::default() };
+        let movil = self.inicio.movil.take().filter(|_| panel.is_some());
+        self.inicio = Inicio { hwnd: Some(h), programas, vivos, marco, menu, panel, movil, escala, cursor_visible: true, ultimas: if self.cfg.inicio.frecuentes { ultimas() } else { Default::default() }, ..Default::default() };
+        if panel.is_some() {
+            self.movil_leer();
+        }
         self.inicio_mirar(if self.inicio.programas.is_empty() { 0 } else { 500 });
         self.texto.guardar();
         super::animar::aparecer(h, marco, esc(12, escala), crate::transicion::RAPIDO);
@@ -424,9 +481,9 @@ impl App {
     }
 
     fn inicio_vivos(&mut self) {
-        let Some((marco, escala)) = self.inicio_sitio() else { return };
+        let Some(Sitio { marco, menu, panel, escala }) = self.inicio_sitio() else { return };
         let i = &mut self.inicio;
-        (i.marco, i.escala) = (marco, escala);
+        (i.marco, i.menu, i.panel, i.escala) = (marco, menu, panel, escala);
         if i.ultimas.is_empty() && self.cfg.inicio.frecuentes {
             i.ultimas = ultimas();
         }
@@ -529,7 +586,7 @@ impl App {
             _ => {}
         }
         let v = v.filter(|v| !v.dir.is_empty())?;
-        self.inicio.lista().contiene(x, y).then(|| (None, v.dir.clone()))
+        self.inicio.lista().contiene(x - self.inicio.menu.x, y).then(|| (None, v.dir.clone()))
     }
 
     fn inicio_rutas(&self, i: usize) -> Vec<String> {
@@ -558,8 +615,9 @@ impl App {
         if self.inicio.hwnd.is_some() {
             let imagen = if super::animar::activas() { self.inicio_dibujar() } else { None };
             let Some(h) = self.inicio.hwnd.take() else { return };
-            (self.inicio.llegan, self.inicio.texto) = Default::default();
+            (self.inicio.llegan, self.inicio.movil_llega, self.inicio.texto) = Default::default();
             (self.inicio.vista, self.inicio.clic) = Default::default();
+            (self.inicio.halladas, self.inicio.extras) = Default::default();
             self.inicio.bajado = 0;
             self.letrero_sobre(h, None);
             unsafe {
@@ -594,6 +652,10 @@ impl App {
                 self.inicio_pintar();
             }
         }
+        if let Some(m) = self.inicio.movil_llega.as_ref().and_then(|r| r.try_recv().ok()) {
+            (self.inicio.movil, self.inicio.movil_llega) = (Some(m), None);
+            self.inicio_pintar();
+        }
         if let Some(v) = self.inicio.llegan.as_ref().and_then(|r| r.try_recv().ok()) {
             self.inicio.llegan = None;
             if v != self.inicio.programas || v.is_empty() {
@@ -613,10 +675,35 @@ impl App {
         movimiento::seguir(h, self.inicio.cinta.take(), buf, self.inicio.marco, 255);
     }
 
+    /// The menu and, if it is on, the phone beside it, each with its own frame.
     fn inicio_dibujar(&mut self) -> Option<Bufer> {
+        let mut buf = self.inicio_dibujar_menu()?;
+        let (i, e) = (&mut self.inicio, estilo(&self.cfg));
+        let mut suya = None;
+        if let Some(r) = i.panel {
+            let sobre = if let Some(Cosa::Movil(p)) = i.sobre { Some(p) } else { None };
+            let mut suyo = movil::dibujar(&mut self.texto, i.movil.as_ref(), (r.w, r.h), &e, i.escala, self.cfg.inicio.movil_avisos, sobre)?;
+            let mut todo = Bufer::nuevo(i.marco.w, i.marco.h)?;
+            for (b, r) in [(&mut buf, i.menu), (&mut suyo, r)] {
+                let ancho = i.marco.w as usize;
+                for (de, a) in b.px().chunks_exact(r.w as usize).zip(todo.px().chunks_exact_mut(ancho)) {
+                    a[r.x as usize..(r.x + r.w) as usize].copy_from_slice(de);
+                }
+            }
+            buf = todo;
+            suya = movimiento::borde(&mut buf, r, &e, i.escala, 100);
+        }
+        i.cinta = movimiento::borde(&mut buf, i.menu, &e, i.escala, 100);
+        if let (Some(c), Some(s)) = (&mut i.cinta, suya) {
+            c.juntar(s);
+        }
+        Some(buf)
+    }
+
+    fn inicio_dibujar_menu(&mut self) -> Option<Bufer> {
         let i = &mut self.inicio;
         i.hwnd?;
-        let (cfg, r, k) = (&self.cfg.inicio, i.marco, i.escala);
+        let (cfg, r, k) = (&self.cfg.inicio, i.menu, i.escala);
         let e = estilo(&self.cfg);
         let plano = i.plano(cfg);
         let zona = i.lista();
@@ -640,7 +727,7 @@ impl App {
         let campo = Rect::new(b.x + s(42), b.y, b.w - s(42) - b.h, b.h);
         let mut fin = campo.x;
         if i.texto.is_empty() {
-            let que = i.vista.as_ref().map_or_else(|| t("Escribe para buscar un programa").to_string(), |v| tf("Buscar en {}", &[&v.nombre()]));
+            let que = i.vista.as_ref().map_or_else(|| t("Escribe para buscar").to_string(), |v| tf("Buscar en {}", &[&v.nombre()]));
             txt.dibujar(&mut l, &que, campo, &Tipo { alfa: 130, ..tipo });
         } else {
             txt.dibujar(&mut l, &i.texto, campo, &tipo);
@@ -665,10 +752,11 @@ impl App {
             if !z.pisa(&zona) {
                 continue;
             }
-            let (p, version, signo, elegida) = match (*cual, &i.vista) {
-                (Cosa::Ficha(n), Some(v)) if v.cual == CONFIGURACION => (&v.fichas[n], 0, Some(PAGINAS[n].1), false),
-                (Cosa::Ficha(n), Some(v)) => (&v.fichas[n], v.de[n].1, None, v.elegidas.contains(&n)),
-                (Cosa::Programa(n), _) => (&i.programas[n], 0, None, false),
+            let (nombre, ruta, version, signo, elegida) = match (*cual, &i.vista) {
+                (Cosa::Ficha(n), Some(v)) if v.cual == CONFIGURACION => (v.fichas[n].nombre.as_str(), "", 0, Some(PAGINAS[n].1), false),
+                (Cosa::Ficha(n), Some(v)) => (v.fichas[n].nombre.as_str(), v.fichas[n].ruta.as_str(), v.de[n].1, None, v.elegidas.contains(&n)),
+                (Cosa::Programa(n), _) => (i.programas[n].nombre.as_str(), i.programas[n].ruta.as_str(), 0, None, false),
+                (Cosa::Opcion(n), _) => (i.opcion(n).0, "", 0, Some(i.opcion(n).1), false),
                 _ => continue,
             };
             let caja = z.dentro(s(2));
@@ -682,18 +770,24 @@ impl App {
                 l.caja(caja, s(8) as f32, e.acento, 70);
                 l.contorno(caja, s(8) as f32, k, e.acento, 180);
             }
+            if let (Cosa::Opcion(_), Some(g)) = (*cual, signo) {
+                let hueco = Rect::new(z.x + s(8), z.y, s(28), z.h);
+                txt.dibujar(&mut l, &g.to_string(), hueco, &Tipo { familia: SIGNOS, px: s(16), color: e.acento, alin: Alineacion::Centro, ..tipo });
+                txt.dibujar(&mut l, nombre, Rect::new(z.x + s(44), z.y, z.w - s(52), z.h), &Tipo { px: s(13), ..tipo });
+                continue;
+            }
             let (ix, iy) = (z.x + (z.w - px) / 2, z.y + s(8));
             if let Some(g) = signo {
                 let z = Rect::new(ix, iy, px, px);
                 txt.dibujar(&mut l, &g.to_string(), z, &Tipo { familia: SIGNOS, px: px * 7 / 10, color: e.acento, alin: Alineacion::Centro, ..tipo });
             } else {
-            match self.iconos.pedir(&p.ruta, px, version) {
+            match self.iconos.pedir(ruta, px, version) {
                 Some(img) => l.imagen(&img, ix + (px - img.w) / 2, iy + (px - img.h) / 2, 255),
                 None => l.caja(Rect::new(ix, iy, px, px), s(8) as f32, c, 14),
             }
             }
-            let nombre = Rect::new(z.x + s(4), iy + px + s(4), z.w - s(8), s(34));
-            txt.dibujar(&mut l, &p.nombre, nombre, &Tipo { px: s(12), alin: Alineacion::Centro, varias: true, ..tipo });
+            let sitio = Rect::new(z.x + s(4), iy + px + s(4), z.w - s(8), s(34));
+            txt.dibujar(&mut l, nombre, sitio, &Tipo { px: s(12), alin: Alineacion::Centro, varias: true, ..tipo });
         }
         if plano.celdas.is_empty() {
             let que = if let Some(v) = &i.vista {
@@ -703,7 +797,7 @@ impl App {
                     (_, _, "") => t("Esta carpeta está vacía").into(),
                     (_, _, x) => tf("No hay nada llamado «{}»", &[&x]),
                 }
-            } else if i.programas.is_empty() { t(if i.llegan.is_some() { "Leyendo…" } else { "No se ha encontrado ningún programa" }).to_string() } else { tf("No hay ningún programa llamado «{}»", &[&i.texto.trim()]) };
+            } else if i.programas.is_empty() { t(if i.llegan.is_some() { "Leyendo…" } else { "No se ha encontrado ningún programa" }).to_string() } else { tf("No hay nada llamado «{}»", &[&i.texto.trim()]) };
             txt.dibujar(&mut l, &que, zona, &Tipo { alin: Alineacion::Centro, alfa: 150, ..tipo });
         }
         if plano.alto > zona.h {
@@ -744,10 +838,9 @@ impl App {
                         l.circulo((x + a * k) as i32, (y + d * k).round() as i32, s(2), c, 230);
                     }
                 }
-                Cosa::Programa(_) | Cosa::Ficha(_) => {}
+                Cosa::Programa(_) | Cosa::Ficha(_) | Cosa::Opcion(_) | Cosa::Movil(_) => {}
             }
         }
-        self.inicio.cinta = movimiento::borde(&mut buf, Rect::new(0, 0, r.w, r.h), &e, k, 100);
         Some(buf)
     }
 
@@ -825,7 +918,7 @@ static TARDA: AtomicU32 = AtomicU32::new(0);
 static SABIDOS: AtomicU32 = AtomicU32::new(0);
 
 pub fn informe() -> String {
-    format!("tarda {} ms en abrirse, {} con última vez", TARDA.load(Ordering::Relaxed) as f32 / 10., SABIDOS.load(Ordering::Relaxed))
+    format!("tarda {} ms en abrirse, {} con última vez, teléfono: {}", TARDA.load(Ordering::Relaxed) as f32 / 10., SABIDOS.load(Ordering::Relaxed), movil::informe())
 }
 
 fn hay_archivos_debajo() -> bool {
@@ -886,6 +979,15 @@ fn hacer(c: Cosa) {
             });
             r.flatten().iter().for_each(|r| archivos::abrir(r));
         }
+        Cosa::Opcion(i) => {
+            let r = con(|a| a.inicio.opcion(i).2.to_string()).unwrap_or_default();
+            if i < opciones::TODAS.len() && !r.starts_with("Microsoft.") {
+                ir(&r);
+            } else {
+                con(|a| a.inicio_cerrar());
+                super::opciones::abrir(&r);
+            }
+        }
         Cosa::Carpeta(i) => {
             con(|a| {
                 let ya = a.inicio.vista.as_ref().is_some_and(|v| v.cual == i && v.por.is_empty());
@@ -902,6 +1004,9 @@ fn hacer(c: Cosa) {
             let r = con(|a| a.inicio.vista.as_ref().and_then(|v| Some(v.fichas.get(i)?.ruta.clone()))).flatten();
             r.into_iter().for_each(|r| ir(&r));
         }
+        Cosa::Movil(p) => {
+            con(|a| a.inicio.movil.as_ref().map(|m| m.direccion(p).to_string())).flatten().iter().for_each(|r| movil::abrir(r));
+        }
         Cosa::Ajustes => {
             con(|a| a.inicio_cerrar());
             ajustes::abrir_inicio();
@@ -913,9 +1018,9 @@ fn hacer(c: Cosa) {
     }
 }
 
-fn ir(r: &str) {
+pub fn ir(r: &str) {
     con(|a| a.inicio_cerrar());
-    if r.starts_with("ms-settings:") || r.starts_with("shell:") {
+    if r.starts_with("ms-settings:") || r.starts_with("ms-phone:") || r.starts_with("shell:") || r.starts_with("windowsdefender:") || !r.contains(['\\', ':']) {
         unsafe {
             ShellExecuteW(None, w!("open"), &HSTRING::from(r), None, None, SW_SHOWNORMAL);
         }
@@ -1006,7 +1111,7 @@ fn renombrar(h: HWND, i: usize, ruta: String) {
         let z = a.inicio.lista();
         let c = a.inicio.plano(&a.cfg.inicio).celdas.iter().find(|c| c.0 == Cosa::Ficha(i))?.1;
         let (alto, m) = (a.inicio.s(30), a.inicio.marco);
-        let r = Rect::new(m.x + z.x + c.x, m.y + z.y + c.aba() - a.inicio.bajado - alto, c.w.max(a.inicio.s(200)), alto);
+        let r = Rect::new(m.x + a.inicio.menu.x + z.x + c.x, m.y + z.y + c.aba() - a.inicio.bajado - alto, c.w.max(a.inicio.s(200)), alto);
         Some((r, a.inicio.s(14), a.inicio.vista.as_ref()?.fichas.get(i)?.nombre.clone()))
     }) else {
         return;
@@ -1113,7 +1218,7 @@ fn energia(e: Energia) {
         Energia::Bloquear => unsafe {
             let _ = windows::Win32::System::Shutdown::LockWorkStation();
         },
-        Energia::Suspender => unsafe {
+        Energia::Suspender if preguntar("Suspender", "¿Suspender el equipo? Lo que tengas abierto seguirá igual al volver.") => unsafe {
             let _ = windows::Win32::System::Power::SetSuspendState(false, false, false);
         },
         Energia::Reiniciar if preguntar("Reiniciar", "¿Reiniciar el equipo? Guarda antes lo que tengas abierto.") => orden(w!("/r /t 0")),
@@ -1251,10 +1356,12 @@ pub unsafe extern "system" fn proceso(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -
                 }
                 let largo = match (c, &a.inicio.vista) {
                     (Some(Cosa::Ficha(i)), Some(v)) => v.fichas.get(i).map(|f| f.nombre.clone()),
+                    (Some(Cosa::Opcion(i)), _) => Some(a.inicio.opcion(i).0.to_string()),
+                    (Some(Cosa::Movil(p)), _) => a.inicio.movil.as_ref().and_then(|m| Some(m.previo(p)?.to_string())),
                     _ => None,
                 };
                 let nombre = match c {
-                    Some(Cosa::Ficha(_)) => largo.as_deref(),
+                    Some(Cosa::Ficha(_) | Cosa::Opcion(_) | Cosa::Movil(_)) => largo.as_deref(),
                     Some(Cosa::Atras) => Some(t("Atrás")),
                     Some(Cosa::Abrir) => Some(t("Abrir")),
                     Some(Cosa::Energia(q)) => ENERGIAS.iter().find(|x| x.0 == q).map(|x| t(x.1)),

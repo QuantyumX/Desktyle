@@ -115,7 +115,7 @@ pub const TODO: &[Explicado] = &[
         ),
         usa: &[
             ("«Color de realce» manda en todo el programa. Puede ser el que tú elijas, el de tu fondo de pantalla o el de Windows, y en estos dos cambia solo. Con el verde de fábrica, lo que pulsas o seleccionas sale en azul de Windows; se apaga ahí mismo.", "“Accent color” rules the whole program. It can be the one you choose, your wallpaper's or Windows', and these last two change by themselves. With the factory green, what you press or select shows in Windows blue; turn it off right there."),
-            ("«Modo» pone oscuros o claros esta ventana y los menús. En automático sigue al de Windows.", "“Mode” makes this window and the menus dark or light. On automatic it follows Windows."),
+            ("«Modo de Desktyle» pone oscuros o claros esta ventana y los menús. «Modo de Windows» cambia todo el equipo.", "“Desktyle mode” makes this window and the menus dark or light. “Windows mode” changes the whole computer."),
             ("«Tamaño general» cambia a la vez iconos, nombres y títulos. Con «Opacidad sin el ratón», los contenedores se atenúan hasta que te acercas.", "“Overall size” changes icons, names and titles at once. With “Opacity without the mouse”, containers dim until you get close."),
             ("En «Aspecto general», pulsa un tema para ponerlo en todo a la vez.", "In “General look”, click a theme to apply it everywhere at once."),
             ("El borde puede ser de un color, de dos o arcoíris, y moverse. Se para solo a pantalla completa y con el ahorro de batería.", "The border can have one color, two or a rainbow, and move. It stops by itself in full screen and with battery saver."),
@@ -246,6 +246,7 @@ pub const TODO: &[Explicado] = &[
         ),
         usa: &[
             ("Elige un archivo tuyo o pulsa uno de la lista.", "Choose a file of yours or click one from the list."),
+            ("En «Pantalla de bloqueo» cambias la imagen de Windows, solo con imágenes. Se pone al elegirla.", "In “Lock screen” you change the Windows picture, images only. It is set as soon as you pick it."),
             ("Con el + añades más carpetas: las tuyas o las de otro programa de fondos.", "The + adds more folders: yours or those of another wallpaper program."),
             ("Se detiene solo cuando algo lo tapa a pantalla completa y, si quieres, con batería.", "It stops by itself when something covers it full screen and, if you like, on battery."),
         ],
@@ -303,9 +304,10 @@ pub const TODO: &[Explicado] = &[
         ),
         usa: &[
             ("Enciende el módulo y ábrelo con la tecla Windows, con Ctrl + Alt + M o con el botón de Inicio de la barra de Desktyle.", "Turn the module on and open it with the Windows key, with Ctrl + Alt + M or with the Start button of the Desktyle taskbar."),
-            ("Escribe el principio de un nombre o sus iniciales y pulsa Intro.", "Type the start of a name or its initials and press Enter."),
+            ("Escribe el principio de un nombre o sus iniciales y pulsa Intro. Debajo de los programas salen, aparte, las opciones de Windows.", "Type the start of a name or its initials and press Enter. Windows settings show below the programs, in their own section."),
             ("Haz clic derecho en un programa para fijarlo arriba.", "Right-click a program to pin it at the top."),
             ("Abajo, un clic en Documentos, Descargas, Imágenes o Configuración enseña dentro del menú lo que hay. Doble clic lo abre.", "At the bottom, one click on Documents, Downloads, Pictures or Settings shows what's inside, right in the menu. Double-click opens it."),
+            ("Con «Enseñar el teléfono al lado» salen la batería, los accesos y los avisos de tu móvil. Hace falta tenerlo en Enlace Móvil.", "“Show the phone beside it” adds your phone's battery, shortcuts and notifications. The phone has to be linked in Phone Link."),
             ("Arrastra archivos de ahí al escritorio o a un programa, y al revés: pulsa la tecla Windows sin soltar lo que llevas.", "Drag files from there to the desktop or a program, and the other way around: press the Windows key while dragging."),
         ],
         ojo: Some(("En la barra de Windows 11, el botón de Inicio sigue abriendo el menú de Windows. Para detectar la tecla Windows, Desktyle ve pasar las teclas, pero no guarda ninguna; algún antivirus puede avisar.", "On the Windows 11 taskbar, the Start button still opens the Windows menu. To detect the Windows key, Desktyle sees keys go by, but stores none; some antivirus may warn you.")),

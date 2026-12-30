@@ -51,6 +51,26 @@ fn distancia(px: f32, py: f32, cx: f32, cy: f32, hw: f32, hh: f32, r: f32) -> f3
 }
 
 impl Imagen {
+    /// Turns a photo upright from its EXIF orientation, 1 to 8.
+    pub fn girada(self, giro: u16) -> Imagen {
+        if !(2..=8).contains(&giro) {
+            return self;
+        }
+        let (w, h) = if giro > 4 { (self.h, self.w) } else { (self.w, self.h) };
+        let (dx, dy) = (self.w - 1, self.h - 1);
+        let de = |x: i32, y: i32| match giro {
+            2 => (dx - x, y),
+            3 => (dx - x, dy - y),
+            4 => (x, dy - y),
+            5 => (y, x),
+            6 => (y, dy - x),
+            7 => (dx - y, dy - x),
+            _ => (dx - y, x),
+        };
+        let px = (0..h).flat_map(|y| (0..w).map(move |x| de(x, y))).map(|(x, y)| self.px[(y * self.w + x) as usize]).collect();
+        Imagen { w, h, px }
+    }
+
     pub fn cuadrada(&self, lado: i32) -> Imagen {
         let corta = self.w.min(self.h);
         if corta <= 0 || lado <= 0 {
@@ -519,6 +539,16 @@ impl<'a> Lienzo<'a> {
 #[cfg(test)]
 mod pruebas {
     use super::*;
+
+    #[test]
+    fn las_fotos_giradas_se_ponen_derechas() {
+        let i = Imagen { w: 3, h: 2, px: vec![1, 2, 3, 4, 5, 6] };
+        let g = |n| { let r = i.clone().girada(n); (r.w, r.h, r.px) };
+        assert_eq!(g(1), (3, 2, vec![1, 2, 3, 4, 5, 6]));
+        assert_eq!(g(3), (3, 2, vec![6, 5, 4, 3, 2, 1]));
+        assert_eq!(g(6), (2, 3, vec![4, 1, 5, 2, 6, 3]));
+        assert_eq!(g(8), (2, 3, vec![3, 6, 2, 5, 1, 4]));
+    }
 
     #[test]
     fn repintar_el_borde_da_lo_mismo_que_dibujarlo() {

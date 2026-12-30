@@ -414,9 +414,29 @@ pub fn reparto_inicial(n: usize, area: (i32, i32)) -> Vec<Rect> {
         .collect()
 }
 
+/// Moves `r` away from the edge it is next to until it covers none of the others.
+pub fn esquivar(mut r: Rect, otros: &[Rect], area: Rect, hueco: i32) -> Rect {
+    let abajo = r.y + r.h / 2 > area.y + area.h / 2;
+    for _ in otros {
+        let Some(o) = otros.iter().find(|o| o.pisa(&r)) else { break };
+        r.y = if abajo { o.y - hueco - r.h } else { o.aba() + hueco };
+    }
+    r
+}
+
 #[cfg(test)]
 mod pruebas {
     use super::*;
+
+    #[test]
+    fn un_aviso_esquiva_a_los_demas() {
+        let area = Rect::new(0, 0, 1000, 800);
+        let r = Rect::new(400, 740, 200, 50);
+        assert_eq!(esquivar(r, &[], area, 10), r);
+        assert_eq!(esquivar(r, &[Rect::new(0, 740, 100, 50)], area, 10), r);
+        assert_eq!(esquivar(r, &[Rect::new(300, 700, 400, 90), Rect::new(400, 600, 100, 60)], area, 10).y, 540);
+        assert_eq!(esquivar(Rect::new(400, 10, 200, 50), &[Rect::new(300, 10, 400, 90)], area, 10).y, 110);
+    }
 
     #[test]
     fn el_sitio_de_un_emergente_se_guarda_y_se_recupera() {

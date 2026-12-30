@@ -101,6 +101,10 @@ pub struct Tareas {
 }
 
 impl Tareas {
+    pub fn puesta(&self) -> bool {
+        self.hwnd.is_some()
+    }
+
     pub fn usa(&self, ruta: &str, px: i32) -> bool {
         self.hwnd.is_some() && px == self.px && self.programas.piezas.iter().any(|p| p.ruta == ruta)
     }
@@ -149,7 +153,7 @@ impl Tareas {
         }
         let suya = de_windows().map(|h| unsafe { IsWindowVisible(h) }.as_bool());
         let sin = self.avisos.iter().filter(|a| a.imagen.is_none()).count();
-        format!("{:?}, escala {}, {}; {} programas; {} iconos junto al reloj, {} a la vista, {sin} sin dibujo; la de Windows, a la vista: {suya:?}; {:?}, batería {:?}, volumen {:?}; red, {}", self.marco, self.escala, if self.visible { "se ve" } else { "escondida" }, self.programas.piezas.len(), self.avisos.len(), self.fijos().count(), self.estado.red, self.estado.bateria, self.estado.nivel, informe_de_red())
+        format!("{:?}, escala {}, {}; {} programas; {} iconos junto al reloj, {}, {} a la vista, {sin} sin dibujo; la de Windows, a la vista: {suya:?}; {:?}, batería {:?}, volumen {:?}; red, {}", self.marco, self.escala, if self.visible { "se ve" } else { "escondida" }, self.programas.piezas.len(), self.avisos.len(), bandeja::informe(), self.fijos().count(), self.estado.red, self.estado.bateria, self.estado.nivel, informe_de_red())
     }
 
     pub fn sitio(&self, c: Cosa) -> Option<Rect> {
@@ -557,6 +561,7 @@ impl App {
         let escala = unsafe { windows::Win32::UI::HiDpi::GetDpiForWindow(suya) }.max(96) as f32 / 96.;
         self.tareas = Tareas { hwnd: Some(h), marco: r, escala, guarda, ..Default::default() };
         VENTANA.store(h.0 as isize, Ordering::Relaxed);
+        super::arranque::barra_puesta(suya);
         unsafe {
             AVISO_DEL_SHELL.store(RegisterWindowMessageW(w!("SHELLHOOK")), Ordering::Relaxed);
             let _ = RegisterShellHookWindow(h);

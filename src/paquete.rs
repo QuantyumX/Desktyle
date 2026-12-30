@@ -66,7 +66,7 @@ impl Barras {
             dock: Dock { fijados: d.fijados, estrenado: d.estrenado, ..self.dock },
             emergente: Emergente {
                 sitios: otras.emergente.sitios,
-                avisos: Avisos { sitio: otras.emergente.avisos.sitio, de_windows: otras.emergente.avisos.de_windows, ..self.emergente.avisos },
+                avisos: Avisos { de_teclas: DeTeclas { sitio: otras.emergente.avisos.de_teclas.sitio, ..self.emergente.avisos.de_teclas }, sitio: otras.emergente.avisos.sitio, de_windows: otras.emergente.avisos.de_windows, ..self.emergente.avisos },
                 ..self.emergente
             },
         }

@@ -50,13 +50,29 @@ pub struct Emergente {
     pub veces: (u32, u32),
 }
 
+impl Emergente {
+    /// Where the panels on screen are.
+    pub fn a_la_vista(&self) -> Vec<Rect> {
+        self.ventanas.iter().filter(|v| v.hwnd.is_some() && v.marco.w > 0).map(|v| v.marco).collect()
+    }
+}
+
 pub fn no_molestar() -> bool {
     let e = unsafe { SHQueryUserNotificationState() };
-    e.is_ok_and(|e| [QUNS_NOT_PRESENT, QUNS_BUSY, QUNS_RUNNING_D3D_FULL_SCREEN, QUNS_PRESENTATION_MODE].contains(&e))
+    e.is_ok_and(|e| [QUNS_NOT_PRESENT, QUNS_PRESENTATION_MODE].contains(&e) || [QUNS_BUSY, QUNS_RUNNING_D3D_FULL_SCREEN].contains(&e) && !delante_de_casa())
+}
+
+/// Windows also says "full screen" for our maximized settings window, and Start and Search cover the screen too.
+fn delante_de_casa() -> bool {
+    unsafe {
+        let (f, mut pid) = (GetForegroundWindow(), 0);
+        GetWindowThreadProcessId(f, Some(&mut pid));
+        pid == std::process::id() || super::escritorio::clase(f) == "Windows.UI.Core.CoreWindow"
+    }
 }
 
 pub fn en_juego() -> bool {
-    unsafe { SHQueryUserNotificationState() }.is_ok_and(|e| e == QUNS_RUNNING_D3D_FULL_SCREEN)
+    unsafe { SHQueryUserNotificationState() }.is_ok_and(|e| e == QUNS_RUNNING_D3D_FULL_SCREEN) && !delante_de_casa()
 }
 
 pub fn estilo(c: &Config) -> Estilo {

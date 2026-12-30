@@ -43,7 +43,7 @@ struct Colocar {
     zona: Rect,
     buf: Bufer,
     texto: Texto,
-    marcos: [Marco; 3],
+    marcos: [Marco; 4],
     elegido: usize,
     agarre: Option<(i32, i32)>,
     guias: (Option<i32>, Option<i32>),
@@ -84,7 +84,7 @@ pub fn empezar(cfg: Config, mut pantallas: Vec<Monitor>) {
         zona,
         buf,
         texto: Texto::nuevo(),
-        marcos: [vacio(), vacio(), vacio()],
+        marcos: [vacio(), vacio(), vacio(), vacio()],
         elegido: 0,
         agarre: None,
         guias: (None, None),
@@ -111,9 +111,12 @@ fn cerrar() {
 }
 
 fn guardar() {
-    let Some((sitios, avisos)) = con_el(|c| (c.sitios(), c.sitio(2))) else { return };
+    let Some((sitios, avisos, teclas)) = con_el(|c| (c.sitios(), c.sitio(2), c.sitio(3))) else { return };
     cerrar();
-    editar(|c| (c.emergente.sitios, c.emergente.avisos.sitio) = (Some(sitios), Some(avisos)));
+    editar(|c| {
+        (c.emergente.sitios, c.emergente.avisos.sitio) = (Some(sitios), Some(avisos));
+        c.emergente.avisos.de_teclas.sitio = Some(teclas);
+    });
     probar_emergente();
 }
 
@@ -125,11 +128,12 @@ impl Colocar {
     fn situar(&mut self) {
         let sitios = self.cfg.emergente.sitios.clone();
         let avisos = self.cfg.emergente.avisos.clone();
-        for i in 0..3 {
+        for i in 0..4 {
             let suyo = match i {
                 0 => sitios.as_ref().map(|s| &s.cancion),
                 1 => sitios.as_ref().map(|s| &s.volumen),
-                _ => avisos.sitio.as_ref(),
+                2 => avisos.sitio.as_ref(),
+                _ => avisos.de_teclas.sitio.as_ref(),
             };
             let nombre = suyo.map_or("", |s| &s.pantalla);
             let cual = pantalla_de(&self.pantallas, nombre).and_then(|m| self.pantallas.iter().position(|p| p == m)).unwrap_or(0);
@@ -138,7 +142,7 @@ impl Colocar {
             let (w, h) = (self.marcos[i].r.w, self.marcos[i].r.h);
             let mut r = match suyo {
                 Some(s) => en_hueco(area, w, h, (s.x, s.y)),
-                None if i == 2 => super::avisos::de_siempre(&avisos, area, w, h, escala),
+                None if i > 1 => super::avisos::de_siempre(&avisos, i == 3, area, w, h, escala),
                 None => de_siempre(&self.cfg.emergente, area, w, h, escala),
             };
             if suyo.is_none() && i == 1 {
@@ -150,9 +154,11 @@ impl Colocar {
     }
 
     fn dibujar(&mut self, i: usize, pantalla: usize) {
-        let escala = self.pantallas[pantalla].escala * self.cfg.emergente.tamano as f32 / 100.;
+        let e = &self.cfg.emergente;
+        let escala = self.pantallas[pantalla].escala * if i == 3 { e.avisos.de_teclas.tamano } else { e.tamano } as f32 / 100.;
         let img = match i {
             2 => super::avisos::muestra(&mut self.texto, &self.cfg, escala, &super::avisos::ejemplo()),
+            3 => super::avisos::muestra(&mut self.texto, &self.cfg, escala, &super::avisos::ejemplo_de_teclas()),
             _ => super::emergente::muestra(&mut self.texto, &self.cfg, escala, i == 1, &mut Datos::ejemplo()),
         };
         let m = &mut self.marcos[i];
@@ -171,9 +177,8 @@ impl Colocar {
         Sitios { cancion: self.sitio(0), volumen: self.sitio(1) }
     }
 
-    fn orden(&self) -> [usize; 3] {
-        let e = self.elegido;
-        [(e + 1) % 3, (e + 2) % 3, e]
+    fn orden(&self) -> [usize; 4] {
+        [1, 2, 3, 4].map(|n| (self.elegido + n) % 4)
     }
 
     fn apartar_mandos(&mut self) {
@@ -212,7 +217,7 @@ impl Colocar {
         let (margen, cerca) = (esc(16, p.escala), if con_iman { esc(8, p.escala) } else { -1 });
         let r = Rect { w: self.marcos[i].r.w, h: self.marcos[i].r.h, ..r };
         let lejos = |o: &Rect| (o.x + o.w / 2 - r.x - r.w / 2).abs() + (o.y + o.h / 2 - r.y - r.h / 2).abs();
-        let otro = (0..3).filter(|j| *j != i && self.marcos[*j].pantalla == pantalla).map(|j| self.marcos[j].r).min_by_key(lejos);
+        let otro = (0..4).filter(|j| *j != i && self.marcos[*j].pantalla == pantalla).map(|j| self.marcos[j].r).min_by_key(lejos);
         let (r, vertical, horizontal) = pegar(r, p.area, otro, margen, cerca);
         self.marcos[i].r = r;
         self.guias = (vertical, horizontal);
@@ -260,7 +265,7 @@ impl Colocar {
     }
 
     fn volver(&mut self) {
-        (self.cfg.emergente.sitios, self.cfg.emergente.avisos.sitio) = (None, None);
+        self.cfg.emergente.sin_sitios();
         self.situar();
         self.apartar_mandos();
         self.pintar();
@@ -313,7 +318,7 @@ impl Colocar {
             let (aire, grosor) = (esc(6, s), if vivo { 2. * s } else { s.max(1.) });
             l.contorno(m.r.dentro(-aire), 14. * s, grosor, if vivo { p.acento } else { blanco }, if vivo { 255 } else { 130 });
             let e = &self.cfg.emergente;
-            let (nombre, puesto) = [(t("Canción"), e.musica), (t("Volumen"), e.volumen), (t("Avisos"), e.avisos.algo())][i];
+            let (nombre, puesto) = [(t("Canción"), e.musica), (t("Volumen"), e.volumen), (t("Avisos"), e.avisos.otros()), (t("Mayúsculas y números"), e.avisos.teclas)][i];
             let nombre = if puesto { nombre.to_string() } else { format!("{nombre} ({})", t("apagado")) };
             let alto = esc(20, s);
             let arriba = m.r.y - aire - alto - esc(3, s);

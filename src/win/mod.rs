@@ -4,10 +4,12 @@ mod ajustes;
 mod actualizar;
 mod animar;
 mod archivos;
+mod arranque;
 mod barra;
 mod barra_windows;
 mod aparatos;
 mod bandeja;
+mod bloqueo;
 mod boton;
 mod flotante;
 mod tareas;
@@ -32,15 +34,18 @@ mod lazo;
 mod letrero;
 mod memoria;
 mod inicio;
+mod instalar;
 mod local;
 mod menu;
 mod menu_barra;
 mod saltos;
 mod miniaturas;
 mod modo;
+mod movil;
 mod movimiento;
 mod mudanza;
 mod musica;
+mod opciones;
 mod publicar;
 mod reloj;
 mod renovar;
@@ -115,6 +120,7 @@ const M_SIN_GUARDA: u32 = WM_APP + 61;
 const M_COMENTARIO: u32 = WM_APP + 44;
 const M_EN_INICIO: u32 = WM_APP + 45;
 const M_AVISO: u32 = WM_APP + 46;
+const M_BLOQUEO: u32 = WM_APP + 47;
 const M_PROGRAMAS: u32 = WM_APP + 13;
 const M_BUSQUEDA: u32 = WM_APP + 14;
 const M_ACTUALIZAR: u32 = WM_APP + 15;
@@ -400,7 +406,7 @@ impl App {
             self.registrar_atajos();
         }
         if arranque {
-            escritorio::arranque(self.cfg.general.iniciar_con_windows);
+            arranque::al_dia(self.cfg.general.iniciar_con_windows);
         }
         if clic {
             self.escuchar_clics();
@@ -506,7 +512,7 @@ impl App {
             self.inicio_pintar();
         }
         if v.iter().any(|c| self.avisos.rutas().any(|r| r == c.0)) {
-            self.avisos_pintar();
+            self.avisos_repintar();
         }
         if v.iter().any(|c| self.dock.usa(&c.0, c.1)) {
             self.dock_pintar();
@@ -528,7 +534,7 @@ impl App {
             .collect();
         let vistas: std::collections::HashSet<&str> = self.fondos.biblioteca.iter().flatten().flat_map(|x| x.b.fondos.iter().map(|f| f.vista.as_str())).collect();
         let avisos: Vec<&str> = self.avisos.rutas().collect();
-        self.iconos.podar(|r, px, v| avisos.contains(&r) || vistas.contains(r) || self.dock.usa(r, px) || self.tareas.usa(r, px) || self.inicio.usa(r, px, v) || vivos.contains(&(r, px, v)));
+        self.iconos.podar(|r, px, v| avisos.contains(&r) || self.fondos.bloqueo.usa(r) || vistas.contains(r) || self.dock.usa(r, px) || self.tareas.usa(r, px) || self.inicio.usa(r, px, v) || vivos.contains(&(r, px, v)));
     }
 
     fn monitor_de(&self, p: &Parcela) -> &Monitor {
@@ -876,7 +882,7 @@ impl App {
                 (_, true) => format!("encendido, también con el botón de la barra de Desktyle; {}", inicio::informe()),
                 _ => format!("encendido; {}", inicio::informe()),
             },
-            if self.tecla.as_ref().is_some_and(|t| t.abre_menu()) { "abre el menú de Desktyle" } else { "la de Windows" },
+            if self.tecla.as_ref().is_some_and(|t| t.abre_menu()) { format!("abre el menú de Desktyle; {}", tecla::informe()) } else { "la de Windows".into() },
             dentro::informe(),
             self.efectos.veces.0,
             self.efectos.veces.1,
@@ -884,7 +890,8 @@ impl App {
             self.apuntes.join("\r\n")
         );
         let pilas = self.datos.pilas.as_ref().map_or("sin preguntar".into(), |v| format!("{} conectados, {} con batería", v.len(), v.iter().filter(|a| a.bateria.is_some()).count()));
-        let t = format!("{t}Barra de Desktyle: {}\r\nAparatos Bluetooth: {pilas}\r\nAnimaciones: {}\r\nNotificaciones: {}\r\nColor en movimiento: {}\r\nEfectos del ratón: {}\r\nÚltimo cierre: {}\r\nVentanas con marco de Desktyle: {}\r\n", self.tareas.informe(), reloj::informe(), avisos::informe(), movimiento::informe(), estela::informe(), vida::informe(), self.vestidas_informe());
+        let t = format!("{t}Arranque: {}\r\nBarra de Desktyle: {}\r\nAparatos Bluetooth: {pilas}\r\nAnimaciones: {}\r\nNotificaciones: {}\r\nColor en movimiento: {}\r\nEfectos del ratón: {}\r\nPantalla de bloqueo: {}\r\nÚltimo cierre: {}\r\nVentanas con marco de Desktyle: {}\r\n", arranque::informe(), self.tareas.informe(), reloj::informe(), avisos::informe(), movimiento::informe(), estela::informe(), self.fondos.bloqueo.informe(), vida::informe(), self.vestidas_informe());
+        let t = format!("{t}Últimos pasos de la tecla Windows:\r\n{}", tecla::pasos());
         let espera = Duration::from_secs(if t == self.informe.0 { 300 } else { 20 });
         if self.informe.1.is_some_and(|i| i.elapsed() < espera) {
             return;
@@ -1788,7 +1795,10 @@ fn desfase() -> i64 {
 
 pub fn probar_emergente() {
     con(|a| {
-        a.emergente_prueba();
+        let e = &a.cfg.emergente;
+        if e.musica || e.volumen || !e.avisos.algo() {
+            a.emergente_prueba();
+        }
         a.avisos_prueba();
     });
 }
@@ -1796,7 +1806,7 @@ pub fn probar_emergente() {
 pub fn colocar_emergentes() {
     let datos = con(|a| {
         a.cerrar_emergentes();
-        a.avisos_cerrar();
+        a.avisos_cerrar_todos();
         a.monitores = monitores();
         (a.cfg.clone(), a.monitores.clone())
     });
@@ -1941,6 +1951,7 @@ unsafe extern "system" fn al_cambiar_ventana(_: HWINEVENTHOOK, evento: u32, h: H
         return;
     }
     con(|a| {
+        a.tecla_colada(h);
         a.revisar_altura();
         a.ventanas_al_dia();
         a.vestir_foco();
@@ -1965,6 +1976,10 @@ unsafe extern "system" fn proceso(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LR
         M_ACTUALIZAR => actualizar::noticias(),
         M_EN_INICIO => {
             con(|a| a.letrero_sobre(HWND(wp.0 as *mut _), Some(t("Inicio"))));
+        }
+        M_BLOQUEO => {
+            con(|a| a.fondos.bloqueo.llega(a.hwnd));
+            ajustes::repintar();
         }
         M_COMENTARIO => ajustes::comentario_enviado(wp.0 == 1),
         M_BUSQUEDA => {
@@ -2102,7 +2117,10 @@ unsafe extern "system" fn proceso(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LR
             }
             2 => alternar_frente(),
             3 => editar(|c| c.escena_siguiente()),
-            4 | 6 => inicio::con_el_teclado(),
+            4 | 6 => {
+                tecla::paso(format!("atajo {}", wp.0));
+                inicio::con_el_teclado()
+            }
             5 => editar(|c| c.privado.activo = !c.privado.activo),
             _ => {}
         },
@@ -2142,6 +2160,7 @@ unsafe extern "system" fn proceso(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LR
                 T_PANTALLAS => {
                     a.realce_al_dia();
                     a.poner_modo();
+                    ajustes::cambiar_modo(a);
                     a.monitores = monitores();
                     a.texto.vaciar();
                     a.reconstruir();
@@ -2154,11 +2173,21 @@ unsafe extern "system" fn proceso(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LR
                 T_LAZO => a.lazo_seguir(),
                 T_BORDE => a.ventanas_color(),
                 T_CURSORES => a.cursores_al_dia(false),
-                T_OCULTAR => a.iconos_de_windows(),
+                T_OCULTAR => {
+                    a.iconos_de_windows();
+                    if !a.tareas.puesta() {
+                        a.tareas_al_dia();
+                    }
+                }
                 T_FONDO => a.ordenar(),
                 T_RITMO => a.ritmo(),
                 T_ACTUALIZAR => a.actualizar_buscar(false),
-                T_CONFIRMAR => renovar::confirmar(),
+                T_CONFIRMAR => {
+                    renovar::confirmar();
+                    if a.cfg.inicio.activo && a.cfg.inicio.opciones {
+                        opciones::al_dia();
+                    }
+                }
                 T_LETRERO => a.letrero_tic(),
                 T_INICIO => a.inicio_preparar(),
                 T_ICONOS => a.iconos_llegan(),
@@ -2169,7 +2198,7 @@ unsafe extern "system" fn proceso(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LR
                 }
                 _ => {}
             });
-            if wp.0 == T_REFRESCAR || wp.0 == T_ICONOS {
+            if [T_REFRESCAR, T_ICONOS, T_PANTALLAS].contains(&wp.0) {
                 ajustes::repintar();
             }
             if wp.0 == T_ORDEN2 {
@@ -2256,6 +2285,13 @@ pub fn ejecutar() {
     if tiene("--vigilar") {
         return renovar::vigilar();
     }
+    if args.is_empty() && instalar::soy_instalador() {
+        return instalar::ventana(false);
+    }
+    if tiene("--desinstalar") {
+        return instalar::ventana(true);
+    }
+    let instalada = args.iter().skip_while(|x| *x != "--instalada").nth(1).cloned();
     let devuelta = args.iter().skip_while(|x| *x != "--devuelta").nth(1).cloned();
     let dir = archivos::datos();
     if let Some(pid) = args.iter().skip_while(|x| *x != "--cuidar-barra").nth(1).and_then(|p| p.parse().ok()) {
@@ -2268,23 +2304,24 @@ pub fn ejecutar() {
         return avisos::cuidar(pid);
     }
     if tiene("--restaurar-iconos") {
-        tareas::devolver(&dir, None);
-        escritorio::mostrar_iconos(true);
-        cursores::quitar(&dir);
-        sonidos::quitar(&dir);
-        let _ = std::fs::remove_file(dir.join("iconos-ocultos"));
-        return;
+        return instalar::restaurar(&dir);
     }
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let otra = FindWindowW(CLASE, PCWSTR::null()).ok().filter(|h| tiene("--salir") || !renovar::relevar(*h, tiene("--renovada") || tiene("--devuelta")));
         if let Some(otra) = otra {
+            if tiene("--inicio") {
+                return;
+            }
             let _ = AllowSetForegroundWindow(ASFW_ANY);
             let _ = PostMessageW(Some(otra), if tiene("--salir") { WM_CLOSE } else { M_ABRIR }, WPARAM(0), LPARAM(0));
             return;
         }
         if tiene("--salir") {
             return;
+        }
+        if tiene("--inicio") {
+            arranque::esperar_a_windows();
         }
         mudanza::traer(&dir);
         let _ = std::fs::create_dir_all(&dir);
@@ -2377,6 +2414,13 @@ pub fn ejecutar() {
         app.releer();
         app.datos.ahora = ahora().0;
         let primera = cargar(&mut app);
+        if let Some(si) = &instalada {
+            app.cfg.general.iniciar_con_windows = si == "si";
+            if si != "si" {
+                arranque::al_dia(false);
+            }
+        }
+        instalar::al_dia();
         app.poner_idioma(true);
         app.mirar_realce();
         app.poner_modo();
@@ -2385,7 +2429,9 @@ pub fn ejecutar() {
         app.iconos.arreglar(&app.cfg.iconos);
         app.sonidos_al_dia();
         if app.cfg.general.iniciar_con_windows {
-            escritorio::arranque(true);
+            arranque::al_dia(true);
+        } else {
+            arranque::apagado();
         }
         tareas::devolver(&app.dir, None);
         app.tareas_al_dia();
@@ -2414,6 +2460,9 @@ pub fn ejecutar() {
         let aviso_papelera = vigilar_papelera(hwnd);
         if tiene("--renovada") {
             con(|a| a.globo("Desktyle se ha actualizado", &tf("Ya tienes la versión {}.", &[&crate::actualizar::para_ver(env!("CARGO_PKG_VERSION"))])));
+        }
+        if instalada.is_some() && !primera {
+            con(|a| a.globo("Desktyle está instalado", &tf("Ya tienes la versión {}.", &[&crate::actualizar::para_ver(env!("CARGO_PKG_VERSION"))])));
         }
         if tiene("--devuelta") {
             con(|a| a.globo("No se ha podido actualizar", &tf("La versión nueva no ha arrancado bien. Sigues con la {}.", &[&crate::actualizar::para_ver(env!("CARGO_PKG_VERSION"))])));
@@ -2457,7 +2506,7 @@ fn cargar(app: &mut App) -> bool {
     }
     let m = &app.monitores[0];
     let area = ((m.area.w as f32 / m.escala) as i32, (m.area.h as f32 / m.escala) as i32);
-    app.cfg = Config { parcelas: reglas::iniciales(&app.items, area), ..Default::default() };
+    app.cfg = Config { parcelas: reglas::iniciales(&app.items, area), ..Config::recien_instalado() };
     for p in &mut app.cfg.parcelas {
         p.monitor = m.nombre.clone();
     }

@@ -27,6 +27,8 @@ pub struct Iconos {
 }
 
 pub const TAL_CUAL: u64 = 1;
+/// The picture itself, never the icon of its file type.
+pub const FOTO: u64 = 2;
 
 struct Arreglo {
     c: Iconos_,
@@ -45,6 +47,7 @@ impl Iconos {
             while let Ok(clave) = cola.recv() {
                 let arreglo = suyo.lock().unwrap_or_else(|e| e.into_inner()).clone();
                 let img = match &arreglo {
+                    _ if clave.2 == FOTO => imagen(&clave.0, clave.1 as u32),
                     Some(a) if clave.2 != TAL_CUAL => a.cargar(&clave.0, clave.1),
                     _ => cargar(&clave.0, clave.1),
                 };
@@ -182,10 +185,34 @@ pub fn imagen(ruta: &str, px: u32) -> Option<Imagen> {
             let mut b = vec![0u8; (w * h * 4) as usize];
             e.CopyPixels(std::ptr::null(), w * 4, &mut b)?;
             let px = b.chunks_exact(4).map(|p| u32::from_le_bytes([p[0], p[1], p[2], p[3]])).collect();
-            Ok(Imagen { w: w as i32, h: h as i32, px })
+            let mut cabeza = vec![];
+            let _ = std::fs::File::open(ruta).and_then(|f| std::io::Read::read_to_end(&mut std::io::Read::take(f, 256 * 1024), &mut cabeza));
+            Ok(Imagen { w: w as i32, h: h as i32, px }.girada(crate::exif::giro(&cabeza)))
         }
     };
     leer().ok().or_else(|| miniatura(ruta, px as i32))
+}
+
+/// Decodes a picture that is already in memory.
+pub fn de_memoria(b: &[u8], tope: u32) -> windows::core::Result<Imagen> {
+    use windows::Win32::Graphics::Imaging::*;
+    unsafe {
+        let f: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_ALL)?;
+        let s = SHCreateMemStream(Some(b)).ok_or(E_OUTOFMEMORY)?;
+        let cuadro = f.CreateDecoderFromStream(&s, std::ptr::null(), WICDecodeMetadataCacheOnDemand)?.GetFrame(0)?;
+        let (mut w, mut h) = (0, 0);
+        cuadro.GetSize(&mut w, &mut h)?;
+        let k = (tope as f32 / w.max(h).max(1) as f32).min(1.);
+        let (w, h) = (((w as f32 * k) as u32).max(1), ((h as f32 * k) as u32).max(1));
+        let c = f.CreateFormatConverter()?;
+        c.Initialize(&cuadro, &GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, None, 0., WICBitmapPaletteTypeCustom)?;
+        let e = f.CreateBitmapScaler()?;
+        e.Initialize(&c, w, h, WICBitmapInterpolationModeFant)?;
+        let mut px = vec![0u8; (w * h * 4) as usize];
+        e.CopyPixels(std::ptr::null(), w * 4, &mut px)?;
+        let px = px.chunks_exact(4).map(|p| u32::from_le_bytes([p[0], p[1], p[2], p[3]])).collect();
+        Ok(Imagen { w: w as i32, h: h as i32, px })
+    }
 }
 
 pub fn miniatura(ruta: &str, px: i32) -> Option<Imagen> {

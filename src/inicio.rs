@@ -25,7 +25,11 @@ pub fn ordenar_carpeta(v: &mut [Elemento]) {
 }
 
 fn parecido(nombre: &str, busca: &str) -> Option<u8> {
-    let n = normalizar(nombre);
+    parecido_ya(&normalizar(nombre), busca)
+}
+
+/// The same, with the name already normalized.
+pub fn parecido_ya(n: &str, busca: &str) -> Option<u8> {
     let palabras = || n.split(|c: char| !c.is_alphanumeric()).filter(|p| !p.is_empty());
     if n == busca {
         return Some(5);
@@ -47,10 +51,40 @@ fn parecido(nombre: &str, busca: &str) -> Option<u8> {
     None
 }
 
+/// Whether the start of `palabra` is `busca` with a typo or two.
+pub fn casi(busca: &str, palabra: &str) -> bool {
+    let (a, b): (Vec<char>, Vec<char>) = (busca.chars().collect(), palabra.chars().collect());
+    let tope = match a.len() {
+        0..=4 => return false,
+        5..=7 => 1,
+        _ => 2,
+    };
+    if a.first() != b.first() || b.len() + tope < a.len() {
+        return false;
+    }
+    let mut f: Vec<Vec<usize>> = vec![(0..=b.len()).collect()];
+    for i in 1..=a.len() {
+        let mut n = vec![i];
+        for j in 1..=b.len() {
+            let mut c = (f[i - 1][j - 1] + (a[i - 1] != b[j - 1]) as usize).min(f[i - 1][j] + 1).min(n[j - 1] + 1);
+            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                c = c.min(f[i - 2][j - 2] + 1);
+            }
+            n.push(c);
+        }
+        f.push(n);
+    }
+    f[a.len()].iter().any(|d| *d <= tope)
+}
+
 pub fn buscar(v: &[Programa], texto: &str, usos: &BTreeMap<String, u32>) -> Vec<usize> {
     let busca = normalizar(texto.trim());
     let mut r: Vec<(u8, u32, usize)> =
         v.iter().enumerate().filter_map(|(i, p)| Some((parecido(&p.nombre, &busca)?, usos.get(&p.ruta).copied().unwrap_or(0), i))).collect();
+    if r.is_empty() && busca.len() > 4 {
+        let suyo = |p: &Programa| normalizar(&p.nombre).split(|c: char| !c.is_alphanumeric()).any(|x| casi(&busca, x));
+        r = v.iter().enumerate().filter(|(_, p)| suyo(p)).map(|(i, p)| (0, usos.get(&p.ruta).copied().unwrap_or(0), i)).collect();
+    }
     r.sort_by_key(|(k, u, i)| (std::cmp::Reverse((*k, *u)), *i));
     r.into_iter().map(|x| x.2).collect()
 }
@@ -132,6 +166,14 @@ mod pruebas {
         assert_eq!(nombres(&v, "vsc", &usos), ["Visual Studio Code"]);
         assert_eq!(nombres(&v, "beta goo", &usos), ["Google Chrome Beta"]);
         assert!(nombres(&v, "nada", &usos).is_empty());
+    }
+
+    #[test]
+    fn perdona_una_letra() {
+        assert!(casi("uininstal", "uninstall") && casi("chorme", "chrome") && casi("spotfy", "spotify"));
+        assert!(!casi("casa", "cosa") && !casi("chrome", "word"));
+        let v = lista(&["Google Chrome", "Word"]);
+        assert_eq!(nombres(&v, "chorme", &Default::default()), ["Google Chrome"]);
     }
 
     #[test]

@@ -93,7 +93,7 @@ pub fn aplicar(destino: &mut Estilo, tema: &Estilo) {
 }
 
 pub fn es(e: &Estilo, tema: &Estilo) -> bool {
-    let de = |e: &Estilo| (e.fondo, e.fondo_final, e.opacidad, e.redondeo, e.texto_color);
+    let de = |e: &Estilo| (e.fondo, e.fondo_final, e.redondeo, e.texto_color);
     de(e) == de(tema)
 }
 

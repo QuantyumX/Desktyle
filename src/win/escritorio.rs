@@ -262,26 +262,3 @@ pub fn color_liso() -> u32 {
     let c = unsafe { windows::Win32::Graphics::Gdi::GetSysColor(windows::Win32::Graphics::Gdi::COLOR_BACKGROUND) };
     0xFF00_0000 | (c & 255) << 16 | (c & 0xFF00) | c >> 16 & 255
 }
-
-pub fn arranque(activar: bool) -> bool {
-    use windows::Win32::System::Registry::*;
-    let Ok(exe) = std::env::current_exe() else { return false };
-    let orden = super::util::z(&format!("\"{}\" --inicio", exe.display()));
-    unsafe {
-        let mut k = HKEY::default();
-        let sub = ancho("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
-        if RegCreateKeyW(HKEY_CURRENT_USER, &sub, &mut k).is_err() {
-            return false;
-        }
-        let _ = RegDeleteValueW(k, w!("Parcela"));
-        let r = if activar {
-            let datos = std::slice::from_raw_parts(orden.as_ptr().cast::<u8>(), orden.len() * 2);
-            RegSetValueExW(k, w!("Desktyle"), None, REG_SZ, Some(datos)).is_ok()
-        } else {
-            let _ = RegDeleteValueW(k, w!("Desktyle"));
-            true
-        };
-        let _ = RegCloseKey(k);
-        r
-    }
-}

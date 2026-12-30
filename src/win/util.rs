@@ -195,3 +195,20 @@ pub unsafe fn poner_capa_ya(h: HWND, r: Rect, origen: (i32, i32), dc: HDC, alfa:
     let mezcla = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, SourceConstantAlpha: alfa, AlphaFormat: AC_SRC_ALPHA as u8, ..Default::default() };
     let _ = UpdateLayeredWindow(h, None, mover.then_some(&punto as *const _), Some(&SIZE { cx: r.w, cy: r.h }), Some(dc), Some(&POINT::default()), COLORREF(0), Some(&mezcla), ULW_ALPHA);
 }
+
+/// The first program running with one of these file names, in lower case.
+pub fn programa_abierto(nombres: &[&str]) -> Option<u32> {
+    use windows::Win32::System::Diagnostics::ToolHelp::*;
+    unsafe {
+        let lista = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).ok()?;
+        let mut p = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        let mut sigue = Process32FirstW(lista, &mut p).is_ok();
+        let mut cual = None;
+        while sigue && cual.is_none() {
+            cual = nombres.contains(&de_z(&p.szExeFile).to_lowercase().as_str()).then_some(p.th32ProcessID);
+            sigue = Process32NextW(lista, &mut p).is_ok();
+        }
+        let _ = windows::Win32::Foundation::CloseHandle(lista);
+        cual
+    }
+}
