@@ -15,7 +15,9 @@ use std::path::Path;
 use std::time::Instant;
 use windows::core::{implement, w, Ref, BOOL, HSTRING, PCWSTR, PWSTR};
 use windows::Win32::Foundation::*;
-use windows::Win32::Storage::EnhancedStorage::{PKEY_AppUserModel_ID, PKEY_FileDescription, PKEY_Link_TargetParsingPath};
+#[cfg(not(feature = "wine"))]
+use windows::Win32::Storage::Packaging::Appx::GetApplicationUserModelId;
+use windows::Win32::Storage::EnhancedStorage::{PKEY_AppUserModel_ID, PKEY_FileDescription, PKEY_Link_Arguments, PKEY_Link_TargetParsingPath};
 use windows::Win32::System::Com::StructuredStorage::PropVariantToStringAlloc;
 use windows::Win32::System::Com::{CoTaskMemFree, IDataObject};
 use windows::Win32::System::Ole::*;
@@ -115,10 +117,11 @@ fn conocer(ruta: &str) -> Option<(String, Quien)> {
         if ruta.to_lowercase().ends_with(".exe") {
             exe = ruta.into();
         }
-        if id.eq_ignore_ascii_case("Microsoft.Windows.Explorer") && exe.is_empty() {
+        // Its shortcut leads to a shell place, not to a file.
+        if id.eq_ignore_ascii_case("Microsoft.Windows.Explorer") && !exe.to_lowercase().ends_with(".exe") {
             exe = format!("{}\\explorer.exe", std::env::var("WINDIR").unwrap_or_else(|_| "C:\\Windows".into()));
         }
-        Some((nombre, Quien::nuevo(&id, &exe)))
+        Some((nombre, Quien::de_acceso(&id, &exe, &texto(i.GetString(&PKEY_Link_Arguments)))))
     }
 }
 
@@ -140,7 +143,24 @@ pub unsafe fn programa_de(h: HWND, pid: u32) -> Quien {
         let p: IPropertyStore = SHGetPropertyStoreForWindow(h)?;
         PropVariantToStringAlloc(&p.GetValue(&PKEY_AppUserModel_ID)?)
     };
-    Quien::nuevo(&texto(id()), &exe)
+    let id = Some(texto(id())).filter(|i| !i.is_empty()).unwrap_or_else(|| de_la_tienda(pid));
+    Quien::nuevo(&id, &exe)
+}
+
+/// Wine lacks the function and stops the program.
+#[cfg(feature = "wine")]
+unsafe fn de_la_tienda(_: u32) -> String {
+    String::new()
+}
+
+/// Store apps carry their name in the process, not in the window. Empty for the others.
+#[cfg(not(feature = "wine"))]
+unsafe fn de_la_tienda(pid: u32) -> String {
+    let Ok(p) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return String::new() };
+    let (mut b, mut n) = ([0u16; 256], 256);
+    let bien = GetApplicationUserModelId(p, &mut n, Some(PWSTR(b.as_mut_ptr()))).is_ok();
+    let _ = CloseHandle(p);
+    if bien { String::from_utf16_lossy(&b[..(n as usize).saturating_sub(1).min(b.len())]) } else { String::new() }
 }
 
 pub fn abiertas() -> Vec<isize> {
@@ -213,6 +233,16 @@ fn de_pie(o: Orilla) -> bool {
 }
 
 impl Programas {
+    /// Who each icon is, to see why a window doesn't join its pinned one.
+    pub fn informe(&self) -> String {
+        let uno = |p: &Pieza| {
+            let falta = if p.fijada && p.ruta.contains(":\\") && !Path::new(&p.ruta).exists() { ", ya no existe" } else { "" };
+            let suyas: Vec<String> = p.ventanas.iter().filter_map(|h| self.vistas.get(h)).map(|v| format!("[{} | {}]", v.1.id, v.1.exe)).collect();
+            format!("  {}{}: {} | {} | {}{falta} <- {}\r\n", if p.fijada { "fijado " } else { "" }, p.nombre, p.quien.id, p.quien.exe, p.quien.con, suyas.join(" "))
+        };
+        self.piezas.iter().map(uno).collect()
+    }
+
     pub fn mirar(&mut self, de: &[Fijado], abiertos: bool) {
         let v = abiertas();
         self.vistas.retain(|h, _| v.contains(h));

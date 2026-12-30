@@ -78,7 +78,7 @@ pub struct Tareas {
     gancho: Option<HWINEVENTHOOK>,
     bandeja: Option<Bandeja>,
     volumen: Option<Volumen>,
-    programas: Programas,
+    pub programas: Programas,
     pub avisos: Vec<bandeja::Icono>,
     pub estado: Estado,
     sitios: Vec<(Cosa, Rect)>,

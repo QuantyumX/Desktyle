@@ -14,7 +14,8 @@ pub enum Pieza {
     Inicio,
 }
 
-pub fn hueco(barra: Rect, ocupados: &[Rect], derecha: bool, minimo: i32, margen: i32) -> Option<Rect> {
+/// The free place, and whether to align it to the right. If the right one is too small and it ends up in another, no.
+pub fn hueco(barra: Rect, ocupados: &[Rect], derecha: bool, minimo: i32, margen: i32) -> Option<(Rect, bool)> {
     let mut v: Vec<Rect> = ocupados.iter().filter(|r| r.w > 0 && r.h > 0 && r.pisa(&barra)).copied().collect();
     v.sort_by_key(|r| r.x);
     let mut libres = vec![];
@@ -26,10 +27,12 @@ pub fn hueco(barra: Rect, ocupados: &[Rect], derecha: bool, minimo: i32, margen:
         }
         x = x.max(b);
     }
+    let ultimo = libres.last().copied();
     if derecha {
         libres.reverse();
     }
-    libres.iter().find(|r| r.w >= minimo).or(libres.iter().rev().max_by_key(|r| r.w)).copied()
+    let r = libres.iter().find(|r| r.w >= minimo).or(libres.iter().rev().max_by_key(|r| r.w)).copied()?;
+    Some((r, derecha && Some(r) == ultimo))
 }
 
 /// The ones without a saved place go last, as they came.
@@ -95,17 +98,17 @@ mod pruebas {
     #[test]
     fn iconos_centrados() {
         let v = [en(1640, 280), en(700, 44), en(744, 44), en(788, 400), en(4, 150)];
-        assert_eq!(hueco(BARRA, &v, false, 300, 6), Some(Rect::new(160, 1032, 534, 48)));
-        assert_eq!(hueco(BARRA, &v, true, 300, 6), Some(Rect::new(1194, 1032, 440, 48)));
-        assert_eq!(hueco(BARRA, &v, true, 500, 6).unwrap().x, 160);
-        assert_eq!(hueco(BARRA, &v, true, 900, 6).unwrap().x, 160);
+        assert_eq!(hueco(BARRA, &v, false, 300, 6), Some((Rect::new(160, 1032, 534, 48), false)));
+        assert_eq!(hueco(BARRA, &v, true, 300, 6), Some((Rect::new(1194, 1032, 440, 48), true)));
+        assert_eq!(hueco(BARRA, &v, true, 500, 6), Some((Rect::new(160, 1032, 534, 48), false)), "sin sitio a la derecha, pegado a Inicio");
+        assert_eq!(hueco(BARRA, &v, true, 900, 6).unwrap().0.x, 160);
     }
 
     #[test]
     fn barra_llena_o_vacia() {
-        assert_eq!(hueco(BARRA, &[], false, 100, 0), Some(BARRA));
+        assert_eq!(hueco(BARRA, &[], false, 100, 0), Some((BARRA, false)));
         assert_eq!(hueco(BARRA, &[en(0, 1920)], false, 100, 0), None);
-        assert_eq!(hueco(BARRA, &[Rect::new(0, 0, 1920, 40)], true, 100, 0), Some(BARRA));
+        assert_eq!(hueco(BARRA, &[Rect::new(0, 0, 1920, 40)], true, 100, 0), Some((BARRA, true)));
     }
 
     #[test]

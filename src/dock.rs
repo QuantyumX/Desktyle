@@ -4,11 +4,21 @@
 pub struct Quien {
     pub id: String,
     pub exe: String,
+    /// What a pinned shortcut passes to its program.
+    pub con: String,
 }
 
 impl Quien {
     pub fn nuevo(id: &str, exe: &str) -> Quien {
-        Quien { id: id.trim().to_lowercase(), exe: exe.trim().to_lowercase() }
+        Quien { id: id.trim().to_lowercase(), exe: exe.trim().to_lowercase(), con: String::new() }
+    }
+
+    pub fn de_acceso(id: &str, exe: &str, con: &str) -> Quien {
+        Quien { con: con.trim().to_lowercase(), ..Quien::nuevo(id, exe) }
+    }
+
+    fn instalada(&self) -> bool {
+        self.id.contains("_crx_")
     }
 }
 
@@ -18,8 +28,7 @@ fn parecido(a: &Quien, b: &Quien) -> u8 {
         return 3;
     }
     let mismo_exe = !a.exe.is_empty() && a.exe == b.exe;
-    let instalada = |q: &Quien| q.id.contains("_crx_");
-    if instalada(a) || instalada(b) || a.exe.ends_with("\\applicationframehost.exe") {
+    if a.instalada() || b.instalada() || a.exe.ends_with("\\applicationframehost.exe") {
         return 0;
     }
     let empieza = |a: &str, b: &str| a.strip_prefix(b).is_some_and(|r| r.starts_with('.'));
@@ -29,12 +38,22 @@ fn parecido(a: &Quien, b: &Quien) -> u8 {
     mismo_exe as u8
 }
 
+/// The pinned one starts another program that shows the window, in a folder below its own.
+/// Discord starts from `Discord\Update.exe` and runs in `Discord\app-1.0.9\Discord.exe`.
+fn lanza(fijado: &Quien, ventana: &Quien) -> bool {
+    let Some((carpeta, suyo)) = fijado.exe.rsplit_once('\\') else { return false };
+    let Some(dentro) = ventana.exe.strip_prefix(carpeta).and_then(|r| r.strip_prefix('\\')) else { return false };
+    let otro = dentro.rsplit('\\').next().unwrap_or_default();
+    let nombra = fijado.con.split([' ', '"', '\\', '=']).any(|p| p == otro);
+    !otro.is_empty() && !fijado.instalada() && !ventana.instalada() && (nombra || otro.starts_with(suyo.trim_end_matches(".exe")))
+}
+
 pub fn agrupar(fijados: &[Quien], ventanas: &[(isize, Quien)], antes: &[Quien]) -> (Vec<Vec<isize>>, Vec<(Quien, Vec<isize>)>) {
     let mut suyas = vec![vec![]; fijados.len()];
     let mut otros: Vec<(Quien, Vec<isize>)> = antes.iter().map(|q| (q.clone(), vec![])).collect();
     let mejor = |v: &mut dyn Iterator<Item = u8>| v.enumerate().filter(|x| x.1 > 0).fold(None, |m: Option<(usize, u8)>, x| if m.is_some_and(|m| m.1 >= x.1) { m } else { Some(x) });
     for (h, q) in ventanas {
-        if let Some((i, _)) = mejor(&mut fijados.iter().map(|f| parecido(f, q))) {
+        if let Some((i, _)) = mejor(&mut fijados.iter().map(|f| (parecido(f, q) * 2).max(lanza(f, q) as u8))) {
             suyas[i].push(*h);
         } else if let Some((i, _)) = mejor(&mut otros.iter().map(|o| parecido(&o.0, q))) {
             otros[i].1.push(*h);
@@ -138,6 +157,23 @@ mod pruebas {
         let (suyas, otros) = agrupar(&fijados, &ventanas, &[q("", r"C:\nuevo.exe"), q("", r"C:\cerrado.exe")]);
         assert_eq!(suyas, [vec![2], vec![1], vec![4, 6]]);
         assert_eq!(otros.iter().map(|o| o.1.clone()).collect::<Vec<_>>(), [vec![5], vec![3]], "el orden de antes, sin los cerrados");
+    }
+
+    #[test]
+    fn junta_lo_que_abre_otro_programa() {
+        let discord = Quien::de_acceso("com.squirrel.Discord.Discord", r"C:\L\Discord\Update.exe", "--processStart Discord.exe");
+        let steam = q("", r"C:\Steam\steam.exe");
+        let chrome = q("Chrome", r"C:\Chrome\chrome.exe");
+        let ventanas = [
+            (1, q("", r"C:\L\Discord\app-1.0.9\Discord.exe")),
+            (2, q("", r"C:\Steam\bin\cef\steamwebhelper.exe")),
+            (3, q("", r"C:\Steam\steamapps\common\Juego\juego.exe")),
+            (4, q("", r"C:\L\Otro\app-1.0.9\Discord.exe")),
+            (5, q("Chrome._crx_abc", r"C:\Chrome\chrome.exe")),
+        ];
+        let (suyas, otros) = agrupar(&[discord, steam, chrome], &ventanas, &[]);
+        assert_eq!(suyas, [vec![1], vec![2], vec![]]);
+        assert_eq!(otros.len(), 3);
     }
 
     #[test]

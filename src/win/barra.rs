@@ -491,8 +491,7 @@ impl App {
         let quiere = self.barra_piezas(s);
         let entre = s(6);
         let total: i32 = quiere.iter().map(|p| p.1).sum::<i32>() + entre * (quiere.len() as i32 - 1);
-        let derecha = lado == Alineacion::Derecha;
-        let libre = hueco(r, ocupados, derecha, total, s(6))?;
+        let (libre, derecha) = hueco(r, ocupados, lado == Alineacion::Derecha, total, s(6))?;
         let sitios = repartir(&quiere, libre.w, entre);
         let ancho = sitios.last().map(|(_, x, w)| x + w)?;
         let alto = Some(r.h - 2 * s(4)).filter(|h| *h > 0)?;
