@@ -52,7 +52,7 @@ Use an app password, not your own ([create one for Gmail](https://myaccount.goog
 
 ## Music
 
-Shows what is playing in Spotify, YouTube Music and YouTube, or plays your own folder. **Real bass and treble** reads the system audio, and some antivirus programs report that as microphone use. It is off by default.
+Shows what is playing in any app (Spotify, YouTube, Metrolist, VLC, browsers) or plays your own folder. Turn the mouse wheel over it to change the volume. **Real bass and treble** reads the system audio, and some antivirus programs report that as microphone use. It is off by default.
 
 ## Wallpapers
 
@@ -69,6 +69,8 @@ The phone panel shows your phone next to the menu. It needs Phone Link and is of
 ## Taskbar
 
 Desktyle hides the Windows taskbar and restores it on exit. Right-click an empty area > **Back to the Windows taskbar** to switch back.
+
+The same menu has **Transparent bar**. Colors, text and icon spacing are in **Customize > Taskbar**.
 
 ## Files
 

@@ -634,7 +634,7 @@ fn cuadro(h: HWND, e: Entrada, dc: Option<HDC>) {
                 Seccion::Emergentes => emergentes(&mut ui, &mut a.cfg, &mut j.ejemplo, &mut acciones),
                 Seccion::Tareas => {
                     let si = a.cfg.general.animaciones;
-                    tareas(&mut ui, &mut a.cfg, si, a.tareas.fallo)
+                    tareas(&mut ui, &mut a.cfg, si, a.tareas.fallo, &mut acciones)
                 },
                 Seccion::Barra => {
                     barra(&mut ui, &mut a.cfg, &mut j.ejemplo, &mut acciones);
@@ -1441,7 +1441,33 @@ fn widget(ui: &mut Ui, id: u32, w: &mut Widget, g: &mut General, (denegado, corr
             ui.interruptor("Fin de semana en color", "", &mut w.finde_realce);
         }
         Clase::Musica => {
-            ui.titulo("Movimiento");
+            ui.titulo("Qué música enseña");
+            let mut aplicaciones = w.fuente != Fuente::Carpeta;
+            let mut carpeta = w.fuente != Fuente::Aplicaciones;
+            if ui.interruptor("La de cualquier aplicación", "Lo que suene en el equipo: Spotify, YouTube, Metrolist, VLC, el navegador… Los audios de chats no cuentan.", &mut aplicaciones) {
+                carpeta |= !aplicaciones;
+            }
+            if ui.interruptor("La de mi carpeta de música", "", &mut carpeta) {
+                aplicaciones |= !carpeta;
+            }
+            w.fuente = match (aplicaciones, carpeta) {
+                (true, true) => Fuente::Ambas,
+                (_, false) => Fuente::Aplicaciones,
+                _ => Fuente::Carpeta,
+            };
+            if carpeta {
+                if ui.campo("Carpeta", &g.musica_carpeta, "Tu carpeta Música").is_some() {
+                    ac.push(Accion::CarpetaMusica);
+                }
+                ui.interruptor("Orden aleatorio", "", &mut g.musica_aleatoria);
+            }
+
+            ui.titulo("Qué se ve");
+            ui.interruptor("Título, artista y portada", "", &mut w.cancion);
+            ui.interruptor("Botones de reproducción", "", &mut w.controles);
+            ui.interruptor("Volumen", "También cambia girando la rueda del ratón encima.", &mut w.volumen);
+
+            ui.titulo("Cómo se mueve");
             ui.segmentos("Reacción", &mut w.reaccion, &[(Reaccion::Suave, "Suave"), (Reaccion::Normal, "Normal"), (Reaccion::Viva, "Muy viva")]);
             ui.deslizador("Altura", &mut w.sensibilidad, 30, 250, " %");
             ui.interruptor("Brillo con los golpes", "", &mut w.brillo);
@@ -1472,20 +1498,6 @@ fn widget(ui: &mut Ui, id: u32, w: &mut Widget, g: &mut General, (denegado, corr
             if w.onda_color != ColorOnda::Realce {
                 ui.interruptor("En movimiento", "", &mut w.onda_mueve);
             }
-
-            ui.titulo("De dónde sale la música");
-            ui.opciones("origen", &mut w.fuente, &[(Fuente::Ambas, "Las dos"), (Fuente::Aplicaciones, "Aplicaciones"), (Fuente::Carpeta, "Mi carpeta")]);
-            if w.fuente != Fuente::Carpeta {
-                ui.interruptor("Solo YouTube Music, YouTube y Spotify", "", &mut g.solo_musica);
-            }
-            if w.fuente != Fuente::Aplicaciones {
-                if ui.campo("Carpeta", &g.musica_carpeta, "Tu carpeta Música").is_some() {
-                    ac.push(Accion::CarpetaMusica);
-                }
-                ui.interruptor("Orden aleatorio", "", &mut g.musica_aleatoria);
-            }
-            ui.interruptor("Mostrar la canción", "", &mut w.cancion);
-            ui.interruptor("Botones de reproducción", "", &mut w.controles);
         }
         Clase::Monitor => {
             ui.titulo("Qué enseña");
@@ -2050,7 +2062,7 @@ fn boton_inicio(ui: &mut Ui, b: &mut BotonInicio, propia: bool, acento: Color, a
     ui.nota("Solo se ve en la barra principal y en horizontal.");
 }
 
-fn tareas(ui: &mut Ui, cfg: &mut Config, animaciones: bool, fallo: Option<&'static str>) {
+fn tareas(ui: &mut Ui, cfg: &mut Config, animaciones: bool, fallo: Option<&'static str>, ac: &mut Vec<Accion>) {
     let mut propio = cfg.inicio_propio();
     let k = &mut cfg.tareas;
     ui.titulo("Barra al estilo de Windows 10");
@@ -2075,10 +2087,34 @@ fn tareas(ui: &mut Ui, cfg: &mut Config, animaciones: bool, fallo: Option<&'stat
         ui.interruptor("Botón apilado con varias ventanas", "", &mut k.apilados);
     }
     ui.deslizador("Tamaño de los iconos", &mut k.icono, 16, 40, " px");
+    ui.deslizador("Espacio para cada icono", &mut k.entre, 36, 80, " px");
+    ui.titulo("Fondo de la barra");
+    let mut n = [Tareas::SOLIDA, 55, 0].into_iter().position(|v| v == k.opacidad);
+    let antes = n;
+    ui.opciones("fondo de la barra", &mut n, &[(Some(0), "Sólido"), (Some(1), "Translúcido"), (Some(2), "Transparente")]);
+    if let Some(i) = n.filter(|_| n != antes) {
+        k.opacidad = [Tareas::SOLIDA, 55, 0][i];
+    }
     ui.deslizador("Opacidad", &mut k.opacidad, 0, 100, " %");
-    colores(ui, cfg, "De Windows", |c| &mut c.tareas.como_parcelas, super::tareas::aspecto);
+    colores(ui, cfg, "De esta barra", |c| &mut c.tareas.como_parcelas, super::tareas::muestra);
+    let k = &mut cfg.tareas;
+    if !k.como_parcelas {
+        ui.segmentos("Color del fondo", &mut k.color_propio, &[(false, "El de Windows"), (true, "Otro")]);
+        if k.color_propio {
+            if let Some(r) = ui.color("Fondo", &mut k.color) {
+                ac.push(Accion::ColorSuelto(30, r));
+            }
+        }
+        ui.segmentos("Texto y símbolos", &mut k.letras, &[(Letras::Auto, "Automático"), (Letras::Claras, "Claros"), (Letras::Oscuras, "Oscuros")]);
+    }
+    ui.segmentos("Línea de los abiertos", &mut k.linea_propia, &[(false, "La del tema"), (true, "Otra")]);
+    if k.linea_propia {
+        if let Some(r) = ui.color("Línea", &mut k.linea) {
+            ac.push(Accion::ColorSuelto(31, r));
+        }
+    }
     ui.titulo("Botones");
-    let (e, s) = (Estilo { borde_grosor: 0, redondeo: 4, ..super::tareas::aspecto(cfg) }, ui.s);
+    let (e, s) = (Estilo { borde_grosor: 0, redondeo: 4, ..super::tareas::muestra(cfg) }, ui.s);
     let k = &mut cfg.tareas;
     let piezas = [
         ("Botón Buscar", "\u{E721}", &mut k.buscar),
@@ -2156,6 +2192,7 @@ fn barra(ui: &mut Ui, cfg: &mut Config, ejemplo: &mut Datos, ac: &mut Vec<Accion
         ui.nota("Usa la cuenta del widget Correo.");
     }
     ui.titulo("Aspecto");
+    ui.nota("Arrastra cada uno en la barra para cambiarlo de sitio.");
     ui.segmentos("Lado", &mut b.lado, &[(Alineacion::Izquierda, "Izquierda"), (Alineacion::Derecha, "Derecha")]);
     if b.musica {
         ui.deslizador("Ancho de la canción", &mut b.ancho, 150, 420, " px");
@@ -3618,6 +3655,8 @@ fn ejecutar(h: HWND, a: Accion) {
                     8 => &mut c.iconos.placa,
                     9 => &mut c.iconos.tinte_color,
                     10 => &mut c.barra.boton.color,
+                    30 => &mut c.tareas.color,
+                    31 => &mut c.tareas.linea,
                     4 => &mut c.ventanas.vestido.titulo,
                     5 => &mut c.ventanas.vestido.texto,
                     6 => &mut c.ventanas.vestido.titulo_detras,

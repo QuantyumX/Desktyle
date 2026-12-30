@@ -2,11 +2,12 @@
 
 use super::movimiento;
 use super::escritorio;
+use super::menu::{self, Op};
 use super::musica::Pulsacion;
 use super::util::*;
 use super::widgets::{self, EnBarra};
-use super::{ajustes, archivos, con, dock, modo, panel, App, M_BARRA};
-use crate::barra::{hueco, repartir, Pieza};
+use super::{ajustes, archivos, con, dock, editar, modo, panel, App, M_BARRA};
+use crate::barra::{hueco, llevar, ordenar, repartir, Pieza};
 use crate::idioma::t;
 use crate::geometria::{esc, Rect};
 use crate::lienzo::Lienzo;
@@ -22,7 +23,7 @@ use windows::Win32::System::Com::*;
 use windows::Win32::UI::Accessibility::*;
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
-use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
+use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 pub const CLASE: PCWSTR = w!("ParcelaBarra");
@@ -179,6 +180,8 @@ pub struct Barra {
     piezas: Vec<(Pieza, Rect)>,
     visible: bool,
     raton: Option<(i32, i32)>,
+    pulsada: Option<(Pieza, i32)>,
+    movida: bool,
     padre: Option<HWND>,
     rechaza: Option<HWND>,
     muestra: Vec<(usize, u32)>,
@@ -252,6 +255,9 @@ pub fn aspecto(c: &Config) -> Estilo {
     if c.barra.como_parcelas {
         return e;
     }
+    if c.tareas.activo {
+        return super::tareas::muestra(c);
+    }
     let fondo = if modo::barra_clara() { crate::color::Color(238, 238, 238) } else { crate::color::Color(28, 28, 28) };
     Estilo { fondo, degradado: false, opacidad: 92, redondeo: 4, borde_grosor: 0, ..e }
 }
@@ -260,6 +266,10 @@ fn estilo(c: &Config) -> Estilo {
     let base = Estilo { titulo_visible: false, texto_sombra: false, ..c.estilo.clone() };
     if c.barra.como_parcelas {
         return base;
+    }
+    if c.tareas.activo {
+        let e = super::tareas::aspecto(c);
+        return Estilo { texto_color: e.texto_color, texto_sombra: e.texto_sombra, fuente: "Segoe UI".into(), ..base };
     }
     let claro = modo::barra_clara();
     let texto = if claro { crate::color::Color(27, 27, 27) } else { crate::color::Color(255, 255, 255) };
@@ -368,11 +378,41 @@ impl App {
         let ancho = self.cfg.barra.ancho.max(MUSICA_MIN);
         let suena = self.datos.cancion_de(Fuente::Ambas).is_some_and(|c| !c.titulo.is_empty());
         let pilas = self.datos.pilas.as_ref().map_or(0, |v| v.len().min(widgets::PILAS_EN_BARRA) as i32);
-        [(Pieza::Inicio, 40, 40, true), (Pieza::Musica, ancho, MUSICA_MIN, suena), (Pieza::Equipo, 92, 92, true), (Pieza::Correo, 58, 58, true), (Pieza::Pilas, 12 + 56 * pilas, 12 + 56 * pilas, pilas > 0), (Pieza::Red, 92, 92, true)]
+        let mut v: Vec<_> = [(Pieza::Inicio, 40, 40, true), (Pieza::Musica, ancho, MUSICA_MIN, suena), (Pieza::Equipo, 92, 92, true), (Pieza::Correo, 58, 58, true), (Pieza::Pilas, 12 + 56 * pilas, 12 + 56 * pilas, pilas > 0), (Pieza::Red, 92, 92, true)]
             .into_iter()
             .filter(|(p, _, _, hay)| *hay && self.barra_usa(*p))
             .map(|(p, a, m, _)| (p, s(a), s(m)))
-            .collect()
+            .collect();
+        ordenar(&mut v, &self.cfg.barra.orden);
+        v
+    }
+
+    /// Dragging changes the order, and past the ends, the side. In screen pixels.
+    fn barra_llevar(&mut self, x: i32) {
+        if self.cfg.general.bloquear {
+            return;
+        }
+        let b = &mut self.barra;
+        let Some((cual, desde)) = b.pulsada else { return };
+        if !b.movida && (x - desde).abs() < esc(5, b.escala) {
+            return;
+        }
+        b.movida = true;
+        let otro_lado = match self.cfg.barra.lado {
+            Alineacion::Derecha => (x < b.marco.x - b.marco.w / 2).then_some(Alineacion::Izquierda),
+            _ => (x > b.marco.der() + b.marco.w / 2).then_some(Alineacion::Derecha),
+        };
+        if let Some(l) = otro_lado {
+            self.cfg.barra.lado = l;
+        } else if let Some(v) = llevar(&b.piezas, cual, x - b.marco.x) {
+            // The hidden ones keep their place after these.
+            let resto: Vec<Pieza> = self.cfg.barra.orden.iter().filter(|p| !v.contains(p)).copied().collect();
+            self.cfg.barra.orden = [v, resto].concat();
+        } else {
+            return;
+        }
+        self.barra_situar();
+        self.guardar_pronto();
     }
 
     pub fn barra_situar(&mut self) {
@@ -502,26 +542,65 @@ fn pulsar(x: i32, y: i32) {
     }
 }
 
+fn abrir_menu(h: HWND) {
+    let Some((lado, bloqueada)) = con(|a| (a.cfg.barra.lado, a.cfg.general.bloquear)) else { return };
+    let mut v = vec![];
+    if !bloqueada {
+        let lados = [("A la izquierda", Alineacion::Izquierda), ("A la derecha", Alineacion::Derecha)];
+        v.extend(lados.map(|(n, l)| Op::Marca(t(n).into(), (l == Alineacion::Derecha) == (lado == Alineacion::Derecha), Some(l))));
+        v.push(Op::Linea);
+    }
+    v.push(Op::Item(t("Personalizar…").into(), None));
+    match menu::mostrar(h, v) {
+        Some(Some(l)) => editar(|c| c.barra.lado = l),
+        Some(None) => ajustes::abrir_barra(),
+        None => {}
+    }
+}
+
 pub unsafe extern "system" fn proceso(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     let xy = (lp.0 as i16 as i32, (lp.0 >> 16) as i16 as i32);
     match m {
         WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
         WM_ERASEBKGND => return LRESULT(1),
-        WM_LBUTTONUP => pulsar(xy.0, xy.1),
+        WM_LBUTTONDOWN => {
+            SetCapture(h);
+            con(|a| {
+                let b = &mut a.barra;
+                let pieza = b.piezas.iter().find(|p| p.1.contiene(xy.0, xy.1)).map(|p| p.0);
+                (b.pulsada, b.movida) = (pieza.map(|p| (p, b.marco.x + xy.0)), false);
+            });
+        }
+        WM_LBUTTONUP => {
+            let movida = con(|a| {
+                a.barra.pulsada = None;
+                std::mem::take(&mut a.barra.movida)
+            });
+            let _ = ReleaseCapture();
+            if movida != Some(true) {
+                pulsar(xy.0, xy.1);
+            }
+        }
+        WM_CAPTURECHANGED => {
+            con(|a| (a.barra.pulsada, a.barra.movida) = (None, false));
+        }
         WM_MBUTTONUP => {
             con(|a| a.musica_pulsar(Fuente::Ambas, Pulsacion::Alternar));
         }
-        WM_RBUTTONUP => ajustes::abrir_barra(),
+        WM_RBUTTONUP => abrir_menu(h),
         WM_MOUSEMOVE => {
             let mut t = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: h, dwHoverTime: 0 };
             let _ = TrackMouseEvent(&mut t);
-            con(|a| a.barra_raton(Some(xy)));
+            con(|a| {
+                a.barra_llevar(cursor().x);
+                a.barra_raton(Some(xy));
+            });
         }
         WM_MOUSELEAVE => {
             con(|a| a.barra_raton(None));
         }
         WM_MOUSEWHEEL => {
-            con(|a| a.emergente_rueda((wp.0 >> 16) as i16 > 0));
+            con(|a| a.volumen_rueda((wp.0 >> 16) as i16 > 0));
         }
         _ => return DefWindowProcW(h, m, wp, lp),
     }

@@ -45,6 +45,7 @@ pub enum Gesto {
     Pulsar { i: usize, x: i32, y: i32 },
     Lazo { x: i32, y: i32, x2: i32, y2: i32 },
     Pestana { id: u32, x: i32, y: i32 },
+    Volumen,
 }
 
 fn nombre_de(z: Zona) -> Option<&'static str> {
@@ -564,6 +565,7 @@ fn raton(a: &mut App, i: usize, m: u32, wp: WPARAM, lp: LPARAM) -> Option<Despue
     let widget = parcela.clase();
     let p = &mut a.paneles[i];
     let (x, y) = punto(lp);
+    let parte = |p: &Panel, b: Boton| parcela.widget.as_ref().and_then(|w| widgets::parte(w, widgets::zona(&estilo, p.marco.w, p.marco.h, p.escala), p.escala, b, x));
     let zona = |p: &Panel| p.zona(&parcela, &estilo, x, y, bloqueada);
     match m {
         WM_MOUSEMOVE => {
@@ -573,6 +575,10 @@ fn raton(a: &mut App, i: usize, m: u32, wp: WPARAM, lp: LPARAM) -> Option<Despue
                     let r = Rect { x: c.x - dx, y: c.y - dy, ..p.marco };
                     a.mover(i, r, Bordes::TODOS);
                     a.marcar_union(id, true);
+                }
+                Gesto::Volumen => {
+                    let n = parte(p, Boton::Volumen)?;
+                    a.volumen_poner(n);
                 }
                 Gesto::Pestana { id: cual, x: x0, y: y0 } => {
                     let titulo = esc(estilo.alto_titulo(), p.escala);
@@ -672,6 +678,7 @@ fn raton(a: &mut App, i: usize, m: u32, wp: WPARAM, lp: LPARAM) -> Option<Despue
                 Zona::Vacio if !bloqueada && (!estilo.titulo_visible || widget.is_some()) => {
                     p.gesto = Gesto::Mover { dx: c.x - p.marco.x, dy: c.y - p.marco.y }
                 }
+                Zona::Boton(Boton::Volumen) => p.gesto = Gesto::Volumen,
                 Zona::Icono(n) => {
                     let clave = p.elementos[n].clave.clone();
                     junto |= p.elegidos.contains(&clave);
@@ -693,9 +700,11 @@ fn raton(a: &mut App, i: usize, m: u32, wp: WPARAM, lp: LPARAM) -> Option<Despue
             if p.gesto != Gesto::Nada {
                 unsafe { SetCapture(p.hwnd) };
             }
+            let nivel = if p.gesto == Gesto::Volumen { parte(p, Boton::Volumen) } else { None };
             if !junto {
                 a.soltar_otras(i);
             }
+            nivel.into_iter().for_each(|n| a.volumen_poner(n));
             a.escuchar_clics();
             a.pintar(i);
         }
@@ -735,6 +744,9 @@ fn raton(a: &mut App, i: usize, m: u32, wp: WPARAM, lp: LPARAM) -> Option<Despue
                 Gesto::Nada if zona(p) == Zona::Buscar => return Some(Despues::Buscar),
                 Gesto::Nada => {
                     if let Zona::Boton(b) = zona(p) {
+                        if let (Boton::Avance, Some(n), Some(w)) = (b, parte(p, b), &parcela.widget) {
+                            a.musica_ir(w.fuente, n);
+                        }
                         return Some(Despues::Pulsar(b));
                     }
                 }
@@ -786,7 +798,9 @@ fn raton(a: &mut App, i: usize, m: u32, wp: WPARAM, lp: LPARAM) -> Option<Despue
         WM_MOUSEWHEEL => {
             let pasos = (wp.0 >> 16) as i16 as i32;
             if let Some(clase) = widget {
-                if clase == Clase::Calendario {
+                if clase == Clase::Musica {
+                    a.volumen_rueda(pasos > 0);
+                } else if clase == Clase::Calendario {
                     p.mes = (p.mes - pasos.signum()).clamp(-1200, 1200);
                     a.pintar(i);
                 }

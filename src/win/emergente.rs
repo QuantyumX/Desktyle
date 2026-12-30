@@ -131,7 +131,8 @@ pub fn muestra(txt: &mut Texto, cfg: &Config, k: f32, volumen: bool, d: &mut Dat
 
 impl App {
     pub fn emergente_al_dia(&mut self) {
-        let quiere = self.cfg.emergente.volumen;
+        let del_widget = |p: &Parcela| p.widget.as_ref().is_some_and(|w| w.clase == Clase::Musica);
+        let quiere = self.cfg.emergente.volumen || self.barra_usa(crate::barra::Pieza::Musica) || self.cfg.puestas().any(del_widget);
         let e = &mut self.emergente;
         if quiere && e.control.is_none() {
             e.control = Some(Volumen::nuevo(self.hwnd, M_VOLUMEN));
@@ -164,6 +165,10 @@ impl App {
     pub fn emergente_volumen(&mut self, wp: WPARAM, lp: LPARAM) {
         let (nivel, silencio, lectura) = volumen::leer(wp, lp);
         let antes = std::mem::replace(&mut self.emergente.nivel, (nivel, silencio));
+        if self.datos.nivel != (nivel, silencio) {
+            self.datos.nivel = (nivel, silencio);
+            self.pintar_widgets(&[Clase::Musica], false);
+        }
         if !lectura && antes != (nivel, silencio) && self.cfg.emergente.volumen {
             self.emerger(false, true);
         }
@@ -182,11 +187,33 @@ impl App {
         self.emerger(true, self.emergente.control.is_some());
     }
 
-    pub fn emergente_rueda(&mut self, sube: bool) {
-        if self.emergente.control.is_some() {
-            self.emergente.rueda(sube);
+    /// Turning the wheel over the song.
+    pub fn volumen_rueda(&mut self, sube: bool) {
+        self.volumen_poner((self.emergente.nivel.0 + if sube { 0.02 } else { -0.02 }).clamp(0., 1.));
+        if self.cfg.emergente.volumen {
             self.emerger(false, true);
         }
+    }
+
+    pub fn volumen_poner(&mut self, n: f32) {
+        if self.emergente.control.is_some() {
+            self.emergente.poner_volumen(n);
+            self.volumen_visto();
+        }
+    }
+
+    pub fn volumen_silencio(&mut self) {
+        let e = &mut self.emergente;
+        if let Some(c) = &e.control {
+            e.nivel.1 = !e.nivel.1;
+            c.mandar(Orden::Silencio(e.nivel.1));
+            self.volumen_visto();
+        }
+    }
+
+    fn volumen_visto(&mut self) {
+        self.datos.nivel = self.emergente.nivel;
+        self.pintar_widgets(&[Clase::Musica], false);
     }
 
     fn emergente_suena(&self) -> Option<&Cancion> {

@@ -29,6 +29,7 @@ pub struct Datos {
     pub estado_correo: EstadoCorreo,
     pub pilas: Option<Vec<Aparato>>,
     pub desfase: i64,
+    pub nivel: (f32, bool),
     portadas: Vec<(Arc<Imagen>, i32, Imagen)>,
 }
 
@@ -45,7 +46,7 @@ impl Datos {
         let a = |n: &str, bateria, forma| Aparato { nombre: t(n).into(), conectado: true, bateria: Some(bateria), forma };
         let pilas = vec![a("Auriculares", 80, Forma::Auriculares), a("Ratón", 45, Forma::Raton), a("Mando", 15, Forma::Mando)];
         let ahora = Ahora { ano: 1970, mes: 1, dia: 1, hora: 10, ..Default::default() };
-        Datos { historial: Historial::ejemplo(), cancion: Some(cancion), correo: Buzon { sin_leer: 2, mensajes }, estado_correo: EstadoCorreo::Bien, pilas: Some(pilas), ahora, ..Default::default() }
+        Datos { historial: Historial::ejemplo(), cancion: Some(cancion), correo: Buzon { sin_leer: 2, mensajes }, nivel: (0.6, false), estado_correo: EstadoCorreo::Bien, pilas: Some(pilas), ahora, ..Default::default() }
     }
 
     pub fn es_carpeta(&self, f: Fuente) -> bool {
@@ -74,6 +75,9 @@ impl Datos {
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Boton {
     Musica(Pulsacion),
+    Avance,
+    Volumen,
+    Silencio,
     MesAntes,
     MesDespues,
     MesHoy,
@@ -87,7 +91,8 @@ impl Boton {
             Boton::Musica(p) => Some(p.nombre()),
             Boton::MesAntes => Some(t("Mes anterior")),
             Boton::MesDespues => Some(t("Mes siguiente")),
-            Boton::MesHoy | Boton::Mensaje(_) | Boton::Buzon => None,
+            Boton::Silencio => Some(t("Silenciar")),
+            Boton::MesHoy | Boton::Mensaje(_) | Boton::Buzon | Boton::Avance | Boton::Volumen => None,
         }
     }
 }
@@ -170,13 +175,20 @@ pub fn botones(w: &Widget, z: Rect, escala: f32) -> Vec<(Boton, Rect)> {
             ]
         }
         Clase::Musica => {
-            let Some(b) = Disposicion::nueva(w, z, escala).botones else { return vec![] };
+            let d = Disposicion::nueva(w, z, escala);
             let lado = s(30);
-            [Pulsacion::Anterior, Pulsacion::Alternar, Pulsacion::Siguiente]
-                .into_iter()
-                .enumerate()
-                .map(|(i, p)| (Boton::Musica(p), Rect::new(b.x + i as i32 * lado, b.y + (b.h - lado) / 2, lado, lado)))
-                .collect()
+            let mut v = vec![];
+            if let Some(b) = d.botones {
+                v.extend(PULSACIONES.into_iter().enumerate().map(|(i, p)| (Boton::Musica(p), Rect::new(b.x + i as i32 * lado, b.y + (b.h - lado) / 2, lado, lado))));
+            }
+            if let Some(r) = d.textos {
+                v.push((Boton::Avance, Rect::new(r.x, r.aba() - s(12), r.w, s(16))));
+            }
+            if let Some(r) = d.volumen {
+                let (altavoz, barra) = del_volumen(r, escala);
+                v.extend([(Boton::Silencio, altavoz), (Boton::Volumen, Rect { y: r.y, h: r.h, ..barra })]);
+            }
+            v
         }
         Clase::Correo => {
             let mut v = vec![(Boton::Buzon, Rect { h: s(ALTO_BUZON), ..z })];
@@ -185,6 +197,20 @@ pub fn botones(w: &Widget, z: Rect, escala: f32) -> Vec<(Boton, Rect)> {
         }
         _ => vec![],
     }
+}
+
+/// Speaker and bar.
+fn del_volumen(r: Rect, escala: f32) -> (Rect, Rect) {
+    let s = |v| esc(v, escala);
+    let (lado, g) = (s(26), s(5).max(3));
+    let x = r.x + lado + s(8);
+    (Rect { w: lado, ..r }, Rect::new(x, r.y + (r.h - g) / 2, r.der() - s(6) - x, g))
+}
+
+/// How far along the button the mouse is, from 0 to 1.
+pub fn parte(w: &Widget, z: Rect, escala: f32, b: Boton, x: i32) -> Option<f32> {
+    let r = botones(w, z, escala).into_iter().find(|v| v.0 == b)?.1;
+    Some(((x - r.x) as f32 / r.w.max(1) as f32).clamp(0., 1.))
 }
 
 const ALTO_BUZON: i32 = 28;
@@ -216,7 +242,7 @@ pub fn dibujar(l: &mut Lienzo, t: &mut Texto, w: &Widget, e: &Estilo, z: Rect, e
     }
     let sonando = d.cancion_de(w.fuente).is_some_and(|c| c.sonando);
     for (b, r) in botones(w, z, escala) {
-        if sobre == Some(b) {
+        if sobre == Some(b) && !matches!(b, Boton::Avance | Boton::Volumen) {
             p.l.caja(r, r.h as f32 * 0.3, e.acento.toque(), 60);
         }
         simbolo(&mut p, b, r, sonando);
@@ -233,7 +259,7 @@ fn simbolo(p: &mut Pluma, b: Boton, r: Rect, sonando: bool) {
     match b {
         Boton::MesAntes => return angulo(-1.),
         Boton::MesDespues => return angulo(1.),
-        Boton::MesHoy | Boton::Mensaje(_) | Boton::Buzon => return,
+        Boton::MesHoy | Boton::Mensaje(_) | Boton::Buzon | Boton::Avance | Boton::Volumen | Boton::Silencio => return,
         Boton::Musica(_) => {}
     }
     let caja = |x: f32, y: f32, w: f32, h: f32| Rect::new((cx + x * k).round() as i32, (cy + y * k).round() as i32, ((w * k).round() as i32).max(1), ((h * k).round() as i32).max(1));
@@ -694,11 +720,17 @@ struct Disposicion {
     portada: Option<Rect>,
     textos: Option<Rect>,
     botones: Option<Rect>,
+    volumen: Option<Rect>,
 }
 
 impl Disposicion {
     fn nueva(w: &Widget, z: Rect, escala: f32) -> Disposicion {
         let s = |v| esc(v, escala);
+        if w.volumen && z.h >= s(110) && z.w >= s(110) {
+            let alto = s(24);
+            let resto = Disposicion::nueva(&Widget { volumen: false, ..w.clone() }, Rect { h: z.h - alto - s(4), ..z }, escala);
+            return Disposicion { volumen: Some(Rect::new(z.x, z.aba() - alto, z.w, alto)), ..resto };
+        }
         let ancho_b = 3 * s(30);
         let hay = w.cancion || w.controles;
         if hay && w.onda == FormaOnda::Circulo && z.w > z.h * 16 / 10 {
@@ -711,12 +743,13 @@ impl Disposicion {
                 portada: None,
                 textos: w.cancion.then(|| Rect::new(x, y, z.der() - x, tx)),
                 botones: (bx > 0).then(|| Rect::new(x - s(6), y + tx, ancho_b, bx)),
+                volumen: None,
             };
         }
         let alto = if hay && z.h >= s(84) { s(46) } else { 0 };
         let onda = Rect::new(z.x, z.y, z.w, z.h - if alto > 0 { alto + s(8) } else { 0 });
         if alto == 0 {
-            return Disposicion { onda, portada: None, textos: None, botones: None };
+            return Disposicion { onda, portada: None, textos: None, botones: None, volumen: None };
         }
         let fila = Rect::new(z.x, z.aba() - alto, z.w, alto);
         let botones = (w.controles && (z.w >= s(190) || !w.cancion)).then(|| {
@@ -728,7 +761,7 @@ impl Disposicion {
             let x = portada.map_or(fila.x, |p| p.der() + s(10));
             Rect::new(x, fila.y, botones.map_or(fila.der(), |b| b.x - s(6)) - x, fila.h)
         });
-        Disposicion { onda, portada, textos, botones }
+        Disposicion { onda, portada, textos, botones, volumen: None }
     }
 }
 
@@ -755,6 +788,18 @@ fn musica(p: &mut Pluma, w: &Widget, z: Rect, d: &mut Datos) {
                 nota_musical(p, r);
             }
         }
+    }
+    if let Some(r) = sitio.volumen {
+        let (n, silencio) = d.nivel;
+        let (z, b) = del_volumen(r, p.escala);
+        altavoz(p, z, if silencio { 0. } else { n });
+        let radio = b.h as f32 / 2.;
+        p.l.caja(b, radio, c, 45);
+        let ancho = (b.w as f32 * n) as i32;
+        if ancho > 0 {
+            p.l.caja(Rect { w: ancho.max(b.h), ..b }, radio, if silencio { c } else { acento }, if silencio { 90 } else { 255 });
+        }
+        p.l.circulo(b.x + ancho, b.y + b.h / 2, b.h, c, 255);
     }
     let Some(r) = sitio.textos else { return };
     let cancion = d.cancion_de(w.fuente);
@@ -1285,6 +1330,29 @@ fn diagnostico(p: &mut Pluma, w: &Widget, z: Rect, h: &Historial) {
 #[cfg(test)]
 mod pruebas {
     use super::*;
+
+    #[test]
+    fn el_volumen_del_widget_cabe() {
+        for escala in [1., 1.25, 2.] {
+            for onda in [FormaOnda::Barras, FormaOnda::Circulo] {
+                for (w, h) in [(356, 166), (180, 120), (120, 300)] {
+                    let q = Widget { clase: Clase::Musica, onda, ..Default::default() };
+                    let z = Rect::new(12, 12, esc(w, escala), esc(h, escala));
+                    let v = botones(&q, z, escala);
+                    assert!(v.iter().any(|b| b.0 == Boton::Volumen), "{w}x{h}");
+                    assert!(v.iter().all(|(_, r)| r.w > 0 && r.x >= z.x - esc(6, escala) && r.der() <= z.der() && r.aba() <= z.aba()), "{w}x{h}: {v:?}");
+                    for (i, a) in v.iter().enumerate() {
+                        assert!(v[i + 1..].iter().all(|b| !a.1.pisa(&b.1)), "{w}x{h}: {v:?}");
+                    }
+                    let (_, barra) = *v.iter().find(|b| b.0 == Boton::Volumen).unwrap();
+                    assert_eq!(parte(&q, z, escala, Boton::Volumen, barra.x), Some(0.));
+                    assert_eq!(parte(&q, z, escala, Boton::Volumen, z.der() + 50), Some(1.));
+                    let sin = botones(&Widget { volumen: false, ..q.clone() }, z, escala);
+                    assert!(!sin.iter().any(|b| matches!(b.0, Boton::Volumen | Boton::Silencio)));
+                }
+            }
+        }
+    }
 
     #[test]
     fn el_emergente_cabe_y_se_acierta() {

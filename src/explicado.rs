@@ -183,8 +183,8 @@ pub const TODO: &[Explicado] = &[
             "Shows the song that is playing, with its cover, its buttons and a drawing that moves with the music.",
         ),
         usa: &[
-            ("Pon música en Spotify, YouTube o YouTube Music y aparece sola. No pide cuenta.", "Play music in Spotify, YouTube or YouTube Music and it shows up by itself. No account needed."),
-            ("En «Origen» puedes usar también las canciones de una carpeta tuya.", "In “Source” you can also use the songs in a folder of yours."),
+            ("Pon música en cualquier aplicación, como Spotify, YouTube, Metrolist o VLC, y aparece sola. No pide cuenta.", "Play music in any app, such as Spotify, YouTube, Metrolist or VLC, and it shows up by itself. No account needed."),
+            ("Enciende «La de mi carpeta de música» para usar también tus canciones.", "Turn on “Music from my folder” to use your own songs too."),
             ("Elige una de las seis animaciones y ajusta la altura, el brillo y los colores.", "Pick one of the six animations and adjust height, brightness and colors."),
         ],
         ojo: Some(("No usa el micrófono. «Graves y agudos reales» lee lo que suena en el equipo, y algún antivirus puede avisar.", "It doesn't use the microphone. “Real bass and treble” reads what the computer plays, and some antivirus may warn you.")),

@@ -400,12 +400,27 @@ pub fn colores(c: &Config) -> (Color, i32, Color) {
     if k.como_parcelas {
         return (c.estilo.fondo, k.opacidad, c.estilo.texto_color);
     }
-    if modo::barra_clara() { (Color(238, 238, 238), k.opacidad, Color(20, 20, 20)) } else { (Color(16, 16, 16), k.opacidad, Color(255, 255, 255)) }
+    let fondo = match (k.color_propio, modo::barra_clara()) {
+        (true, _) => k.color,
+        (_, true) => Color(238, 238, 238),
+        _ => Color(16, 16, 16),
+    };
+    (fondo, k.opacidad, crate::tareas::letras(Letras::Auto, fondo, false).0)
+}
+
+/// For the examples in the settings, which are not over the wallpaper.
+pub fn muestra(c: &Config) -> Estilo {
+    let (_, opacidad, texto_color) = colores(c);
+    Estilo { opacidad: opacidad.max(crate::modelo::Tareas::SOLIDA), texto_color, texto_sombra: false, ..aspecto(c) }
 }
 
 pub fn aspecto(c: &Config) -> Estilo {
-    let (fondo, opacidad, texto_color) = colores(c);
-    let e = Estilo { fondo, opacidad, texto_color, redondeo: 0, titulo_visible: false, ..c.estilo.clone() };
+    let (fondo, opacidad, suyo) = colores(c);
+    let (texto_color, texto_sombra) = match (c.tareas.como_parcelas, c.tareas.transparente()) {
+        (true, transparente) => (suyo, transparente),
+        (_, transparente) => crate::tareas::letras(c.tareas.letras, fondo, transparente),
+    };
+    let e = Estilo { fondo, opacidad, texto_color, texto_sombra, redondeo: 0, titulo_visible: false, ..c.estilo.clone() };
     if !c.tareas.como_parcelas || e.borde_color == ColorBorde::Uno {
         return Estilo { borde_grosor: 0, degradado: e.degradado && c.tareas.como_parcelas, ..e };
     }
@@ -750,6 +765,7 @@ impl App {
             reloj,
             centrados: c.centrados,
             inicio_aparte: c.inicio_aparte,
+            boton: c.entre,
         };
         let sitios = colocar(&pide);
         let k = &mut self.tareas;
@@ -842,7 +858,8 @@ impl App {
         let s = |v| esc(v, k.escala);
         let todo = Rect::new(0, 0, k.marco.w, k.marco.h);
         panel::cuerpo(&mut l, todo, &e, k.escala, false);
-        let signo = Tipo { familia: SIGNOS, px: s(16), negrita: false, color, alfa: 255, alin: Alineacion::Centro, varias: false, sombra: false };
+        let linea = if self.cfg.tareas.linea_propia { self.cfg.tareas.linea } else { acento };
+        let signo = Tipo { familia: SIGNOS, px: s(16), negrita: false, color, alfa: 255, alin: Alineacion::Centro, varias: false, sombra: e.texto_sombra };
         let letra = Tipo { familia: "Segoe UI", px: s(12), ..signo };
         for ((c, r), (_, _, b)) in k.sitios.iter().zip(&k.botones) {
             let r = Rect { x: b.x.round() as i32, ..*r };
@@ -902,9 +919,9 @@ impl App {
                         let largo = r.w as f32 * b.linea;
                         let izq = r.x as f32 + (r.w as f32 - largo) / 2.;
                         let (desde, hasta) = (izq.round() as i32, (izq + largo).round() as i32);
-                        l.caja(Rect::new(desde, r.aba() - g, hasta.min(cuerpo.der()) - desde, g), 0., acento, 255);
+                        l.caja(Rect::new(desde, r.aba() - g, hasta.min(cuerpo.der()) - desde, g), 0., linea, 255);
                         if hasta > detras.x && varias {
-                            l.caja(Rect::new(detras.x, r.aba() - g, hasta - detras.x, g), 0., acento, 150);
+                            l.caja(Rect::new(detras.x, r.aba() - g, hasta - detras.x, g), 0., linea, 150);
                         }
                     }
                 }
@@ -1117,11 +1134,12 @@ fn menu_de(c: Option<Cosa>, mayus: bool) {
     let sitio = con(|a| a.tareas.sitio(c?)).flatten().unwrap_or(Rect::new(cursor().x, cursor().y, 0, 0));
     let pagina = |x, p| Some((' ', x, Orden::Pagina(p)));
     let programa = |x, p, con| Some((' ', x, Orden::Herramienta(p, con)));
-    let (buscar, vista) = con(|a| (a.cfg.tareas.buscar, a.cfg.tareas.vista)).unwrap_or_default();
+    let (buscar, vista, transparente) = con(|a| (a.cfg.tareas.buscar, a.cfg.tareas.vista, a.cfg.tareas.transparente())).unwrap_or_default();
     let marca = |si| if si { '\u{E73E}' } else { ' ' };
     let de_la_barra = [
         Some((marca(buscar), "Mostrar el botón Buscar", Orden::Buscar)),
         Some((marca(vista), "Mostrar el botón Vista de tareas", Orden::Vista)),
+        Some((marca(transparente), "Barra transparente", Orden::Transparente)),
         None,
         Some((' ', "Ventanas en cascada", Orden::Cascada)),
         Some((' ', "Mostrar ventanas apiladas", Orden::Apiladas)),

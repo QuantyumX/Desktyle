@@ -51,6 +51,7 @@ impl Cancion {
 enum Orden {
     Activo(bool),
     Pulsar(Pulsacion),
+    Ir(f32),
 }
 
 #[derive(Default)]
@@ -62,8 +63,7 @@ struct Compartido {
     denegada: AtomicBool,
     pista: Mutex<Option<(String, f32, Instant)>>,
     sonando: AtomicBool,
-    solo: AtomicBool,
-    de: Mutex<Option<Procesos>>,
+    ambito: Mutex<Ambito>,
     vistos: Mutex<String>,
     informe: Mutex<String>,
     pendiente: AtomicBool,
@@ -117,8 +117,7 @@ impl Musica {
         Musica { activa: (false, false), canciones, al_reproductor, al_sonido, comun }
     }
 
-    pub fn activar(&mut self, leer: bool, medir: bool, fluida: bool, detalle: bool, solo: bool) {
-        self.comun.solo.store(solo, Ordering::Relaxed);
+    pub fn activar(&mut self, leer: bool, medir: bool, fluida: bool, detalle: bool) {
         self.comun.fluida.store(fluida, Ordering::Relaxed);
         let antes = std::mem::replace(&mut self.activa, (leer, medir));
         if antes.0 != leer {
@@ -153,6 +152,11 @@ impl Musica {
         let _ = self.al_reproductor.send(Orden::Pulsar(p));
     }
 
+    /// Jumps to a part of the song, from 0 to 1.
+    pub fn ir(&self, a: f32) {
+        let _ = self.al_reproductor.send(Orden::Ir(a));
+    }
+
     pub fn cancion(&self) -> Option<Option<Cancion>> {
         self.canciones.try_iter().last()
     }
@@ -163,19 +167,20 @@ impl Musica {
     }
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Default)]
 pub enum Ambito {
     Todo,
+    #[default]
     Nada,
     Solo(Procesos),
 }
 
 impl Compartido {
     fn ambito(&self, de_carpeta: bool) -> Ambito {
-        if de_carpeta || !self.solo.load(Ordering::Relaxed) {
+        if de_carpeta {
             return Ambito::Todo;
         }
-        self.de.lock().ok().and_then(|d| *d).map_or(Ambito::Nada, Ambito::Solo)
+        self.ambito.lock().map_or(Ambito::Todo, |a| *a)
     }
 }
 
@@ -312,7 +317,11 @@ fn reproductor(ordenes: Receiver<Orden>, comun: &Compartido, enviar: impl Fn(Opt
         match orden {
             Ok(Orden::Activo(si)) => activo = si,
             Ok(Orden::Pulsar(p)) => {
-                r.pulsar(p, comun.solo.load(Ordering::Relaxed));
+                r.pulsar(p);
+                std::thread::sleep(Duration::from_millis(180));
+            }
+            Ok(Orden::Ir(a)) => {
+                r.ir(a);
                 std::thread::sleep(Duration::from_millis(180));
             }
             Err(RecvTimeoutError::Timeout) => {}
@@ -321,9 +330,13 @@ fn reproductor(ordenes: Receiver<Orden>, comun: &Compartido, enviar: impl Fn(Opt
         if !activo {
             continue;
         }
-        let c = r.leer(comun.solo.load(Ordering::Relaxed));
-        if let (Ok(mut d), Ok(mut v)) = (comun.de.lock(), comun.vistos.lock()) {
-            *d = r.procesos().filter(|_| c.as_ref().is_some_and(|c| c.sonando));
+        let c = r.leer();
+        if let (Ok(mut d), Ok(mut v)) = (comun.ambito.lock(), comun.vistos.lock()) {
+            *d = match r.procesos() {
+                _ if !c.as_ref().is_some_and(|c| c.sonando) => Ambito::Nada,
+                Some(p) => Ambito::Solo(p),
+                None => Ambito::Todo,
+            };
             *v = r.vistos();
         }
         let huella = c.as_ref().map(|c| {
@@ -350,6 +363,7 @@ mod fuente {
     use windows::Win32::Media::Audio::*;
     use windows::Win32::System::Com::*;
     use windows::Win32::System::Threading::*;
+    use windows::Win32::UI::WindowsAndMessaging::*;
 
     pub struct Captura {
         salida: IMMDevice,
@@ -639,6 +653,57 @@ mod fuente {
         portada: Option<Arc<Imagen>>,
         bytes: Vec<u8>,
         intentos: u32,
+        suelto: Option<Suelto>,
+    }
+
+    /// A player without media controls: known by its sound and its window title.
+    struct Suelto {
+        ventana: isize,
+        de: Procesos,
+    }
+
+    unsafe fn ventana_con_titulo(pid: u32) -> Vec<(isize, String)> {
+        struct Busca(u32, Vec<(isize, String)>);
+        unsafe extern "system" fn una(h: HWND, lp: LPARAM) -> windows::core::BOOL {
+            let b = &mut *(lp.0 as *mut Busca);
+            let mut pid = 0;
+            GetWindowThreadProcessId(h, Some(&mut pid));
+            if pid == b.0 && IsWindowVisible(h).as_bool() {
+                let mut t = [0u16; 512];
+                // Doesn't wait for a program that isn't answering.
+                let n = InternalGetWindowText(h, &mut t);
+                if n > 0 {
+                    b.1.push((h.0 as isize, String::from_utf16_lossy(&t[..n as usize])));
+                }
+            }
+            true.into()
+        }
+        let mut b = Busca(pid, vec![]);
+        let _ = EnumWindows(Some(una), LPARAM(&mut b as *mut Busca as isize));
+        b.1
+    }
+
+    /// The sounding one first. One with a file open but paused also counts.
+    unsafe fn buscar_suelto(ya: &[Candidata]) -> Option<(Suelto, Cancion)> {
+        let (d, _) = salida().ok()?;
+        let g: IAudioSessionManager2 = d.Activate(CLSCTX_ALL, None).ok()?;
+        let v = g.GetSessionEnumerator().ok()?;
+        let una = |i| {
+            let s: IAudioSessionControl2 = v.GetSession(i).ok()?.cast().ok()?;
+            let pid = s.GetProcessId().ok()?;
+            let p = programa(pid)?;
+            let de = reproductores::suelto(&p)?;
+            if ya.iter().any(|c| de.iter().any(|n| c.id.to_lowercase().contains(n))) {
+                return None;
+            }
+            let suena = s.GetState().is_ok_and(|e| e == AudioSessionStateActive);
+            let ventanas = ventana_con_titulo(pid);
+            let con_nombre = ventanas.iter().find_map(|(h, t)| Some((*h, reproductores::de_la_ventana(&p, t)?)));
+            // Some never write the song in the title: then the name of the player is shown.
+            let (ventana, (titulo, artista)) = con_nombre.or_else(|| ventanas.first().filter(|_| suena).map(|(h, t)| (*h, (t.clone(), String::new()))))?;
+            Some((Suelto { ventana, de }, Cancion { titulo, artista, sonando: suena, leida: Some(Instant::now()), ..Default::default() }))
+        };
+        (0..v.GetCount().ok()?).filter_map(una).max_by_key(|x| x.1.sonando)
     }
 
     fn sonando(s: &Sesion) -> bool {
@@ -650,7 +715,7 @@ mod fuente {
             unsafe {
                 let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
             }
-            Reproductor { gestor: None, cual: Default::default(), previa: Default::default(), ultima: None, candidatas: vec![], portada: None, bytes: vec![], intentos: 0 }
+            Reproductor { gestor: None, cual: Default::default(), previa: Default::default(), ultima: None, candidatas: vec![], portada: None, bytes: vec![], intentos: 0, suelto: None }
         }
 
         fn gestor(&mut self) -> Result<Gestor> {
@@ -675,7 +740,7 @@ mod fuente {
                 .iter()
                 .map(|s| {
                     let id = s.SourceAppUserModelId().map(|t| t.to_string()).unwrap_or_default();
-                    let p = reproductores::procesos(&id).and_then(|_| s.TryGetMediaPropertiesAsync().ok()?.join().ok());
+                    let p = s.TryGetMediaPropertiesAsync().ok().and_then(|p| p.join().ok());
                     let texto = |r: Option<Result<windows::core::HSTRING>>| r.and_then(|t| t.ok()).map(|t| t.to_string()).unwrap_or_default();
                     Candidata { titulo: texto(p.as_ref().map(|p| p.Title())), artista: texto(p.as_ref().map(|p| p.Artist())), sonando: sonando(s), actual: actual.as_ref() == Some(s), id }
                 })
@@ -683,21 +748,22 @@ mod fuente {
             Ok(v)
         }
 
-        fn sesion(&mut self, solo: bool) -> Result<Sesion> {
+        fn sesion(&mut self) -> Result<Sesion> {
             let v = self.ver()?;
-            let i = if solo { reproductores::elegir(&self.candidatas, &self.previa) } else { self.candidatas.iter().position(|c| c.actual) };
+            let i = reproductores::elegir(&self.candidatas, &self.previa);
             i.map(|i| v[i].clone()).ok_or_else(|| E_FAIL.into())
         }
 
         pub fn procesos(&self) -> Option<Procesos> {
-            reproductores::procesos(&self.previa.0)
+            self.suelto.as_ref().map(|s| s.de).or_else(|| reproductores::procesos(&self.previa.0))
         }
 
         pub fn vistos(&self) -> String {
             let v: Vec<String> = self
                 .candidatas
                 .iter()
-                .map(|c| format!("{} ({}, {})", c.id, if c.sonando { "suena" } else { "en pausa" }, if reproductores::cuenta(&c.id, &c.artista) { "cuenta" } else { "no cuenta" }))
+                .map(|c| format!("{} ({}, {})", c.id, if c.sonando { "suena" } else { "en pausa" }, if c.cuenta() { "cuenta" } else { "no cuenta" }))
+                .chain(self.suelto.iter().map(|s| format!("{} (sin controles de Windows)", s.de.join(" "))))
                 .collect();
             if v.is_empty() { "ninguno".into() } else { v.join(", ") }
         }
@@ -709,9 +775,19 @@ mod fuente {
             (va < queda && reproductores::tapada(&self.candidatas, &self.previa)).then(|| c.clone())
         }
 
-        pub fn pulsar(&mut self, p: Pulsacion, solo: bool) {
-            let Ok(s) = self.sesion(solo) else { return };
-            if solo && !sonando(&s) && self.tapada().is_some() {
+        pub fn pulsar(&mut self, p: Pulsacion) {
+            if let Some(s) = &self.suelto {
+                let orden = match p {
+                    Pulsacion::Anterior => APPCOMMAND_MEDIA_PREVIOUSTRACK,
+                    Pulsacion::Alternar => APPCOMMAND_MEDIA_PLAY_PAUSE,
+                    Pulsacion::Siguiente => APPCOMMAND_MEDIA_NEXTTRACK,
+                };
+                let h = HWND(s.ventana as *mut _);
+                let _ = unsafe { PostMessageW(Some(h), WM_APPCOMMAND, WPARAM(s.ventana as usize), LPARAM((orden.0 as isize) << 16)) };
+                return;
+            }
+            let Ok(s) = self.sesion() else { return };
+            if !sonando(&s) && self.tapada().is_some() {
                 return;
             }
             let _ = match p {
@@ -721,9 +797,27 @@ mod fuente {
             };
         }
 
-        pub fn leer(&mut self, solo: bool) -> Option<Cancion> {
-            let s = self.sesion(solo).ok();
-            if solo && !s.as_ref().is_some_and(sonando) {
+        pub fn ir(&mut self, a: f32) {
+            if self.suelto.is_some() {
+                return;
+            }
+            let Some(s) = self.sesion().ok() else { return };
+            let Ok(t) = s.GetTimelineProperties() else { return };
+            if let (Ok(desde), Ok(hasta)) = (t.StartTime(), t.EndTime()) {
+                let _ = s.TryChangePlaybackPositionAsync(desde.Duration + ((hasta.Duration - desde.Duration) as f64 * a as f64) as i64);
+            }
+        }
+
+        pub fn leer(&mut self) -> Option<Cancion> {
+            let s = self.sesion().ok();
+            let suena = s.as_ref().is_some_and(sonando);
+            let otro = if suena { None } else { unsafe { buscar_suelto(&self.candidatas) } };
+            if let Some((x, c)) = otro.filter(|(_, c)| c.sonando || s.is_none() || self.suelto.is_some()) {
+                self.suelto = Some(x);
+                return Some(c);
+            }
+            self.suelto = None;
+            if !s.as_ref().is_some_and(sonando) {
                 if let Some(c) = self.tapada() {
                     return Some(c);
                 }
@@ -850,7 +944,10 @@ mod fuente {
         pub fn vistos(&self) -> String {
             "de prueba".into()
         }
-        pub fn pulsar(&mut self, p: Pulsacion, _: bool) {
+        pub fn ir(&mut self, a: f32) {
+            self.1 = Instant::now().checked_sub(Duration::from_secs_f32(200. * a)).unwrap_or(self.1);
+        }
+        pub fn pulsar(&mut self, p: Pulsacion) {
             match p {
                 Pulsacion::Alternar => {
                     SONANDO.fetch_xor(true, Ordering::Relaxed);
@@ -858,7 +955,7 @@ mod fuente {
                 _ => (self.0, self.1) = (self.0 + if p == Pulsacion::Siguiente { 1 } else { -1 }, Instant::now()),
             }
         }
-        pub fn leer(&mut self, _: bool) -> Option<Cancion> {
+        pub fn leer(&mut self) -> Option<Cancion> {
             Some(Cancion {
                 titulo: ["Night drive", "Paper planes", "Slow river"][self.0.rem_euclid(3) as usize].into(),
                 artista: "The Lanterns".into(),

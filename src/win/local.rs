@@ -23,6 +23,7 @@ enum Orden {
     Activo(bool),
     Config(String, bool),
     Pulsar(Pulsacion),
+    Ir(f32),
     Elegir(String),
     Cargada(u64),
     Suena(u64),
@@ -79,6 +80,10 @@ impl Local {
 
     pub fn pulsar(&self, p: Pulsacion) {
         let _ = self.orden.send(Orden::Pulsar(p));
+    }
+
+    pub fn ir(&self, a: f32) {
+        let _ = self.orden.send(Orden::Ir(a));
     }
 
     pub fn elegir(&self, ruta: String) {
@@ -353,6 +358,15 @@ impl Hilo {
                     self.fallos = 0;
                     self.pulsar(p);
                 }
+                Ok(Orden::Ir(a)) if self.duracion > 0. => {
+                    self.posicion = self.duracion * a as f64;
+                    if let Some(m) = &self.motor {
+                        unsafe {
+                            let _ = m.m.SetCurrentTime(self.posicion);
+                        }
+                    }
+                }
+                Ok(Orden::Ir(_)) => continue,
                 Ok(Orden::Elegir(r)) => {
                     if self.lista.ir_a(&r) {
                         self.fallos = 0;

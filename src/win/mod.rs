@@ -32,6 +32,7 @@ mod fondos;
 mod iconos;
 mod lazo;
 mod letrero;
+mod llevar;
 mod memoria;
 mod inicio;
 mod instalar;
@@ -844,7 +845,7 @@ impl App {
         let suena = [&self.datos.cancion, &self.datos.local].iter().any(|c| c.as_ref().is_some_and(|c| c.sonando));
         if let Some(m) = &mut self.musica {
             m.sonando(suena);
-            m.activar(leer, musica, fluida, self.cfg.general.graves_agudos, self.cfg.general.solo_musica);
+            m.activar(leer, musica, fluida, self.cfg.general.graves_agudos);
             m.pista(self.datos.local.as_ref());
             self.datos.denegado = m.denegada();
         }
@@ -907,6 +908,14 @@ impl App {
             self.local.iter().for_each(|l| l.pulsar(p));
         } else {
             self.musica.iter().for_each(|m| m.pulsar(p));
+        }
+    }
+
+    fn musica_ir(&self, f: Fuente, a: f32) {
+        if self.datos.es_carpeta(f) {
+            self.local.iter().for_each(|l| l.ir(a));
+        } else {
+            self.musica.iter().for_each(|m| m.ir(a));
         }
     }
 
@@ -1453,6 +1462,7 @@ enum Orden_ {
     Escena(String),
     Plegar(u32),
     Renombrar(u32),
+    Mover(u32),
     Ordenar(u32, Orden),
     Vista(u32, Vista),
     Juntar(u32, u32),
@@ -1488,7 +1498,7 @@ fn opciones_generales(a: &App) -> Vec<Op<Orden_>> {
 
 fn menu_de_musica(a: &App, id: u32, w: &Widget, v: &mut Vec<Op<Orden_>>) {
     let g = &a.cfg.general;
-    let fuentes = [("Las dos", Fuente::Ambas), ("Aplicaciones (Spotify, YouTube…)", Fuente::Aplicaciones), ("Mi carpeta de música", Fuente::Carpeta)];
+    let fuentes = [("Cualquier aplicación", Fuente::Aplicaciones), ("Cualquier aplicación y mi carpeta", Fuente::Ambas), ("Solo mi carpeta", Fuente::Carpeta)];
     v.push(Op::Sub(t("Origen").into(), fuentes.map(|(t, f)| Op::Marca(idioma::t(t).into(), w.fuente == f, Orden_::Ajustar(id, Widget { fuente: f, ..w.clone() }))).into()));
     if w.fuente == Fuente::Aplicaciones {
         return;
@@ -1560,6 +1570,9 @@ pub fn menu_de_panel(id: u32) {
             item(if p.widget.is_some() { "Personalizar este widget…" } else { "Personalizar este contenedor…" }, Orden_::Personalizar(Some(id))),
             item("Cambiar nombre", Orden_::Renombrar(id)),
         ];
+        if !a.cfg.general.bloquear {
+            v.insert(0, item("Cambiar de sitio con un clic", Orden_::Mover(id)));
+        }
         if p.estilo(&a.cfg.estilo).titulo_visible {
             v.push(Op::Marca(t("Plegado").into(), p.plegada, Orden_::Plegar(id)));
         }
@@ -1845,12 +1858,16 @@ pub fn pulsar(id: u32, b: Boton) {
             let Some(f) = a.cfg.parcela(id).and_then(|p| p.widget.as_ref()).map(|w| w.fuente) else { return };
             return a.musica_pulsar(f, p);
         }
+        if b == Boton::Silencio {
+            return a.volumen_silencio();
+        }
         let Some(i) = a.paneles.iter().position(|p| p.id == id) else { return };
         let mes = &mut a.paneles[i].mes;
         *mes = match b {
             Boton::MesAntes => *mes - 1,
             Boton::MesDespues => *mes + 1,
-            _ => 0,
+            Boton::MesHoy => 0,
+            _ => return,
         };
         a.pintar(i);
     });
@@ -1887,6 +1904,7 @@ fn ordenar(o: Orden_) {
         Orden_::Alinear => alinear_todo(),
         Orden_::Bloquear => editar(|c| c.general.bloquear = !c.general.bloquear),
         Orden_::Renombrar(id) => renombrar_parcela(id),
+        Orden_::Mover(id) => llevar::empezar(id),
         Orden_::Plegar(id) => editar(|c| c.parcela_mut(id).into_iter().for_each(|p| p.plegada = !p.plegada)),
         Orden_::Ordenar(id, o) => editar(|c| c.parcela_mut(id).into_iter().for_each(|p| p.orden = o)),
         Orden_::Vista(id, v) => editar(|c| {
@@ -2345,6 +2363,7 @@ pub fn ejecutar() {
         registrar_clase(inicio::CLASE, Some(inicio::proceso), Default::default());
         registrar_clase(ventanas::CLASE, Some(ventanas::proceso), Default::default());
         registrar_clase(trazar::CLASE, Some(trazar::proceso), Default::default());
+        registrar_clase(llevar::CLASE, Some(llevar::proceso), Default::default());
         registrar_clase(ajustes::CLASE, Some(ajustes::proceso), CS_DBLCLKS);
         // Hidden top-level window: message-only windows don't get system broadcasts.
         let Ok(hwnd) = CreateWindowExW(WS_EX_TOOLWINDOW, CLASE, w!("Desktyle"), WS_POPUP, 0, 0, 0, 0, None, None, None, None) else { return };

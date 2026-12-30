@@ -1,6 +1,8 @@
 //! Taskbar layout, and the messages programs send for their tray icons.
 
+use crate::color::Color;
 use crate::geometria::Rect;
+use crate::modelo::Letras;
 use std::time::Duration;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -39,6 +41,8 @@ pub struct Pide {
     pub reloj: i32,
     pub centrados: bool,
     pub inicio_aparte: bool,
+    /// Width of each button.
+    pub boton: i32,
 }
 
 pub fn colocar(p: &Pide) -> Vec<(Cosa, Rect)> {
@@ -73,7 +77,7 @@ pub fn colocar(p: &Pide) -> Vec<(Cosa, Rect)> {
     if p.flecha {
         a_la_derecha(Cosa::Flecha, s(26));
     }
-    let (boton, minimo) = (s(48), s(30));
+    let (boton, minimo) = (s(p.boton), s(30));
     let cabeza = [(true, Cosa::Inicio), (p.buscar, Cosa::Buscar), (p.vista, Cosa::Vista)].into_iter().filter(|c| c.0).map(|c| c.1);
     let largo = cabeza.clone().count() as i32 * boton;
     let fijo = !p.centrados || p.inicio_aparte;
@@ -94,6 +98,16 @@ pub fn colocar(p: &Pide) -> Vec<(Cosa, Rect)> {
         x += w;
     }
     v
+}
+
+/// Text color over the bar, and if it needs a shadow. See-through, what is behind is unknown.
+pub fn letras(como: Letras, fondo: Color, transparente: bool) -> (Color, bool) {
+    let oscuras = match como {
+        Letras::Auto => !transparente && fondo.luz() > 0.55,
+        Letras::Claras => false,
+        Letras::Oscuras => true,
+    };
+    if oscuras { (Color(20, 20, 20), false) } else { (Color::BLANCO, transparente) }
 }
 
 fn repartir(cuantos: usize, nombres: &[bool], sitio: i32, boton: i32, minimo: i32, con_nombre: i32) -> Vec<i32> {
@@ -329,7 +343,7 @@ mod pruebas {
     use super::*;
 
     fn pide() -> Pide {
-        Pide { ancho: 1920, alto: 60, escala: 1.25, programas: 10, nombres: vec![], buscar: false, vista: false, idioma: false, avisos: 2, flecha: true, bluetooth: true, bateria: true, centro: true, escritorio: true, reloj: 100, centrados: true, inicio_aparte: true }
+        Pide { ancho: 1920, alto: 60, escala: 1.25, programas: 10, nombres: vec![], buscar: false, vista: false, idioma: false, avisos: 2, flecha: true, bluetooth: true, bateria: true, centro: true, escritorio: true, reloj: 100, centrados: true, inicio_aparte: true, boton: 48 }
     }
 
     fn sin_pisarse(v: &[(Cosa, Rect)]) {
@@ -388,6 +402,23 @@ mod pruebas {
         assert_eq!(repartir(3, &[false, true, true], 105, 48, 30, 160), [35, 35, 35]);
         assert_eq!(repartir(0, &[], 100, 48, 30, 160), [0; 0]);
         sin_pisarse(&colocar(&Pide { nombres: vec![true; 10], ..pide() }));
+    }
+
+    #[test]
+    fn mas_juntos_o_mas_separados() {
+        let v = colocar(&Pide { boton: 64, ..pide() });
+        sin_pisarse(&v);
+        assert_eq!(v.iter().find(|x| x.0 == Cosa::Programa(0)).unwrap().1.w, 80);
+        sin_pisarse(&colocar(&Pide { boton: 36, programas: 60, ..pide() }));
+    }
+
+    #[test]
+    fn las_letras_se_leen() {
+        let (claro, oscuro) = (Color(238, 238, 238), Color(16, 16, 16));
+        assert_eq!(letras(Letras::Auto, claro, false).0, Color(20, 20, 20));
+        assert_eq!(letras(Letras::Auto, oscuro, false), (Color::BLANCO, false));
+        assert_eq!(letras(Letras::Auto, claro, true), (Color::BLANCO, true));
+        assert_eq!(letras(Letras::Oscuras, oscuro, true), (Color(20, 20, 20), false));
     }
 
     #[test]

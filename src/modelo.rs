@@ -60,7 +60,6 @@ pub struct General {
     pub musica_aleatoria: bool,
     /// Off by default: some antivirus take it for microphone access.
     pub graves_agudos: bool,
-    pub solo_musica: bool,
     pub modo: Modo,
     pub realce: Realce,
     pub animaciones: bool,
@@ -135,7 +134,6 @@ impl Default for General {
             carpetas_de_fondos: vec![],
             musica_aleatoria: false,
             graves_agudos: false,
-            solo_musica: true,
             modo: Modo::Oscuro,
             realce: Realce::Propio,
             realce_verde: true,
@@ -433,6 +431,7 @@ pub struct Barra {
     pub correo: bool,
     pub pilas: bool,
     pub lado: Alineacion,
+    pub orden: Vec<crate::barra::Pieza>,
     pub ancho: i32,
     pub como_parcelas: bool,
     pub boton: BotonInicio,
@@ -477,7 +476,7 @@ impl Default for BotonInicio {
 
 impl Default for Barra {
     fn default() -> Self {
-        Barra { activa: false, musica: true, equipo: true, red: false, correo: false, pilas: false, lado: Alineacion::Izquierda, ancho: 260, como_parcelas: false, boton: Default::default() }
+        Barra { activa: false, musica: true, equipo: true, red: false, correo: false, pilas: false, lado: Alineacion::Izquierda, orden: vec![], ancho: 260, como_parcelas: false, boton: Default::default() }
     }
 }
 
@@ -607,7 +606,13 @@ pub struct Tareas {
     pub vista: bool,
     pub idioma: bool,
     pub icono: i32,
+    pub entre: i32,
     pub opacidad: i32,
+    pub color_propio: bool,
+    pub color: Color,
+    pub letras: Letras,
+    pub linea_propia: bool,
+    pub linea: Color,
     pub como_parcelas: bool,
     pub segundos: bool,
     pub bluetooth: bool,
@@ -617,6 +622,28 @@ pub struct Tareas {
     pub estrenado: bool,
     pub orden: Vec<String>,
     pub fijados: Vec<Fijado>,
+}
+
+impl Tareas {
+    pub const SOLIDA: i32 = 92;
+
+    pub fn transparente(&self) -> bool {
+        self.opacidad < 35
+    }
+
+    pub fn alternar_transparente(&mut self) {
+        self.opacidad = if self.transparente() { Self::SOLIDA } else { 0 };
+    }
+}
+
+/// Color of the text and symbols on the taskbar.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Letras {
+    #[default]
+    Auto,
+    Claras,
+    Oscuras,
 }
 
 impl Default for Tareas {
@@ -634,7 +661,13 @@ impl Default for Tareas {
             vista: true,
             idioma: true,
             icono: 24,
-            opacidad: 92,
+            entre: 48,
+            opacidad: Tareas::SOLIDA,
+            color_propio: false,
+            color: Color(24, 34, 56),
+            letras: Letras::Auto,
+            linea_propia: false,
+            linea: Color::WINDOWS_CLARO,
             como_parcelas: false,
             segundos: false,
             bluetooth: true,
@@ -1111,6 +1144,7 @@ pub struct Widget {
     pub fluida: bool,
     pub cancion: bool,
     pub controles: bool,
+    pub volumen: bool,
 
     pub monitor: FormaMonitor,
     pub cpu: bool,
@@ -1166,6 +1200,7 @@ impl Default for Widget {
             fluida: false,
             cancion: true,
             controles: true,
+            volumen: true,
             monitor: FormaMonitor::Graficas,
             cpu: true,
             memoria: true,
@@ -1614,6 +1649,7 @@ impl Config {
         self.iconos.tinte = self.iconos.tinte.clamp(0, 100);
         self.tareas.icono = self.tareas.icono.clamp(16, 40);
         self.tareas.opacidad = self.tareas.opacidad.clamp(0, 100);
+        self.tareas.entre = self.tareas.entre.clamp(36, 80);
         let d = &mut self.dock;
         d.icono = d.icono.clamp(20, 128);
         d.aumento = d.aumento.clamp(100, 250);

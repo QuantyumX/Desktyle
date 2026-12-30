@@ -1,8 +1,10 @@
 //! Taskbar widgets: where they fit and what is dropped when space runs out.
 
 use crate::geometria::Rect;
+use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "lowercase")]
 pub enum Pieza {
     Musica,
     Equipo,
@@ -28,6 +30,26 @@ pub fn hueco(barra: Rect, ocupados: &[Rect], derecha: bool, minimo: i32, margen:
         libres.reverse();
     }
     libres.iter().find(|r| r.w >= minimo).or(libres.iter().rev().max_by_key(|r| r.w)).copied()
+}
+
+/// The ones without a saved place go last, as they came.
+pub fn ordenar(piezas: &mut [(Pieza, i32, i32)], orden: &[Pieza]) {
+    piezas.sort_by_key(|p| orden.iter().position(|o| *o == p.0).unwrap_or(usize::MAX));
+}
+
+/// The new order when a piece is dragged to `x`. None while it stays in its place.
+pub fn llevar(piezas: &[(Pieza, Rect)], cual: Pieza, x: i32) -> Option<Vec<Pieza>> {
+    let a = piezas.iter().position(|p| p.0 == cual)?;
+    let b = piezas.iter().position(|p| x < p.1.der()).unwrap_or(piezas.len() - 1);
+    let (suya, otra) = (piezas[a].1, piezas[b].1);
+    // Waits until the piece would end up under the mouse, so it doesn't jump back and forth.
+    if a == b || b > a && x < otra.der() - suya.w || b < a && x >= otra.x + suya.w {
+        return None;
+    }
+    let mut v: Vec<Pieza> = piezas.iter().map(|p| p.0).collect();
+    let p = v.remove(a);
+    v.insert(b, p);
+    Some(v)
 }
 
 pub fn repartir(piezas: &[(Pieza, i32, i32)], w: i32, entre: i32) -> Vec<(Pieza, i32, i32)> {
@@ -74,6 +96,20 @@ mod pruebas {
         assert_eq!(hueco(BARRA, &[], false, 100, 0), Some(BARRA));
         assert_eq!(hueco(BARRA, &[en(0, 1920)], false, 100, 0), None);
         assert_eq!(hueco(BARRA, &[Rect::new(0, 0, 1920, 40)], true, 100, 0), Some(BARRA));
+    }
+
+    #[test]
+    fn se_cambian_de_orden() {
+        let v = [(Pieza::Musica, Rect::new(0, 0, 200, 40)), (Pieza::Equipo, Rect::new(206, 0, 90, 40)), (Pieza::Red, Rect::new(302, 0, 90, 40))];
+        assert_eq!(llevar(&v, Pieza::Musica, 100), None);
+        assert_eq!(llevar(&v, Pieza::Equipo, 150), None, "volvería atrás");
+        assert_eq!(llevar(&v, Pieza::Equipo, 50), Some(vec![Pieza::Equipo, Pieza::Musica, Pieza::Red]));
+        assert_eq!(llevar(&v, Pieza::Musica, 360), Some(vec![Pieza::Equipo, Pieza::Red, Pieza::Musica]));
+        assert_eq!(llevar(&v, Pieza::Red, 10), Some(vec![Pieza::Red, Pieza::Musica, Pieza::Equipo]));
+        assert_eq!(llevar(&v, Pieza::Correo, 10), None);
+        let mut p = [(Pieza::Musica, 1, 1), (Pieza::Equipo, 1, 1), (Pieza::Red, 1, 1)];
+        ordenar(&mut p, &[Pieza::Red, Pieza::Musica]);
+        assert_eq!(p.map(|p| p.0), [Pieza::Red, Pieza::Musica, Pieza::Equipo]);
     }
 
     #[test]
