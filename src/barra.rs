@@ -56,6 +56,12 @@ pub fn llevar(piezas: &[(Pieza, Rect)], cual: Pieza, x: i32) -> Option<Vec<Pieza
     Some(v)
 }
 
+/// Whether the strip changes sides: the mouse is closer to the place over there, and it is another place.
+pub fn cruza(x: i32, aqui: Rect, alli: Rect) -> bool {
+    let lejos = |r: Rect| (x - r.x - r.w / 2).abs();
+    !alli.pisa(&aqui) && lejos(alli) < lejos(aqui)
+}
+
 pub fn repartir(piezas: &[(Pieza, i32, i32)], w: i32, entre: i32) -> Vec<(Pieza, i32, i32)> {
     let mut n = piezas.len();
     let ancho = |n: usize, f: fn(&(Pieza, i32, i32)) -> i32| piezas[..n].iter().map(f).sum::<i32>() + entre * (n as i32 - 1).max(0);
@@ -129,6 +135,15 @@ mod pruebas {
         let mut p = [(Pieza::Musica, 1, 1), (Pieza::Equipo, 1, 1), (Pieza::Red, 1, 1)];
         ordenar(&mut p, &[Pieza::Red, Pieza::Musica]);
         assert_eq!(p.map(|p| p.0), [Pieza::Red, Pieza::Musica, Pieza::Equipo]);
+    }
+
+    #[test]
+    fn cambia_de_lado_solo_si_hay_otro_sitio() {
+        let (izq, der) = (en(70, 430), en(1200, 430));
+        assert!(!cruza(700, izq, der));
+        assert!(cruza(900, izq, der) && !cruza(900, der, izq));
+        assert!(cruza(800, der, izq) && !cruza(800, izq, der));
+        assert!(!cruza(1900, izq, izq) && !cruza(1900, izq, en(100, 430)), "es el mismo hueco");
     }
 
     #[test]

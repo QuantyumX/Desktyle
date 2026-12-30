@@ -7,7 +7,7 @@ use super::musica::Pulsacion;
 use super::util::*;
 use super::widgets::{self, EnBarra};
 use super::{ajustes, animar, archivos, con, dock, editar, modo, panel, App, M_BARRA};
-use crate::barra::{acercar, hueco, llevar, ordenar, repartir, Pieza};
+use crate::barra::{acercar, cruza, hueco, llevar, ordenar, repartir, Pieza};
 use crate::idioma::t;
 use crate::geometria::{esc, Rect};
 use crate::lienzo::Lienzo;
@@ -414,13 +414,22 @@ impl App {
             self.barra_pintar();
         }
         let b = &self.barra;
-        let otro_lado = match self.cfg.barra.lado {
-            Alineacion::Derecha => (x < b.marco.x - b.marco.w / 2).then_some(Alineacion::Izquierda),
-            _ => (x > b.marco.der() + b.marco.w / 2).then_some(Alineacion::Derecha),
+        let enfrente = match self.cfg.barra.lado {
+            Alineacion::Derecha if x < b.marco.x => Some(Alineacion::Izquierda),
+            Alineacion::Izquierda | Alineacion::Centro if x > b.marco.der() => Some(Alineacion::Derecha),
+            _ => None,
         };
+        // Only when all the pieces fit there.
+        let otro_lado = enfrente.filter(|l| self.barra_sitio(*l).is_some_and(|(m, v, _)| v.len() == b.piezas.len() && cruza(x, b.marco, m)));
         if let Some(l) = otro_lado {
             self.cfg.barra.lado = l;
-        } else if let Some(v) = llevar(&b.piezas, cual, x - b.agarre - b.marco.x) {
+            self.barra_situar();
+            // Its place among the others changes too, even if the mouse stops here.
+            self.barra_llevar(x);
+            self.guardar_pronto();
+            return;
+        }
+        if let Some(v) = llevar(&b.piezas, cual, x - b.agarre - b.marco.x) {
             // The hidden ones keep their place after these.
             let resto: Vec<Pieza> = self.cfg.barra.orden.iter().filter(|p| !v.contains(p)).copied().collect();
             self.cfg.barra.orden = [v, resto].concat();
@@ -446,7 +455,7 @@ impl App {
         self.barra_comprobar();
         self.barra_ventana();
         let Some(h) = self.barra.hwnd else { return };
-        let sitio = self.barra_sitio();
+        let sitio = self.barra_sitio(self.cfg.barra.lado);
         self.barra.visible = sitio.is_some();
         if let Some((marco, piezas, escala)) = sitio {
             (self.barra.marco, self.barra.piezas, self.barra.escala) = (marco, piezas, escala);
@@ -469,7 +478,7 @@ impl App {
         }
     }
 
-    fn barra_sitio(&self) -> Option<(Rect, Vec<(Pieza, Rect)>, f32)> {
+    fn barra_sitio(&self, lado: Alineacion) -> Option<(Rect, Vec<(Pieza, Rect)>, f32)> {
         let suya = la_de_abajo()?;
         let r = marco_de(suya);
         let de_desktyle = self.tareas_ocupado();
@@ -482,7 +491,7 @@ impl App {
         let quiere = self.barra_piezas(s);
         let entre = s(6);
         let total: i32 = quiere.iter().map(|p| p.1).sum::<i32>() + entre * (quiere.len() as i32 - 1);
-        let derecha = self.cfg.barra.lado == Alineacion::Derecha;
+        let derecha = lado == Alineacion::Derecha;
         let libre = hueco(r, ocupados, derecha, total, s(6))?;
         let sitios = repartir(&quiere, libre.w, entre);
         let ancho = sitios.last().map(|(_, x, w)| x + w)?;
@@ -503,9 +512,8 @@ impl App {
         }
     }
 
-    /// The held one follows the mouse and the rest glide to their places.
+    /// The held one follows the mouse, without leaving the strip, and the rest glide to their places.
     fn barra_animar(&mut self, h: HWND) -> (Rect, Vec<(Pieza, Rect)>) {
-        let tope = la_de_abajo().map_or(self.barra.marco, marco_de);
         let b = &mut self.barra;
         let dt = match b.paso {
             _ if !animar::activas() => f32::INFINITY,
@@ -517,10 +525,14 @@ impl App {
         let mut vistas = Vec::with_capacity(b.piezas.len());
         for (p, r) in &b.piezas {
             let meta = (b.marco.x + r.x) as f32;
+            let hacia = |meta: f32| b.vistas.iter().find(|v| v.0 == *p).map_or(meta, |v| acercar(v.1, meta, dt));
             let x = if llevada == Some(*p) {
-                (cursor().x - b.agarre).clamp(tope.x, (tope.der() - r.w).max(tope.x)) as f32
+                let quiere = cursor().x - b.agarre;
+                let cabe = quiere.clamp(b.marco.x, (b.marco.der() - r.w).max(b.marco.x));
+                // At the edge it glides, so changing sides is not a jump.
+                if cabe == quiere { cabe as f32 } else { hacia(cabe as f32) }
             } else {
-                b.vistas.iter().find(|v| v.0 == *p).map_or(meta, |v| acercar(v.1, meta, dt))
+                hacia(meta)
             };
             sigue |= x != meta;
             vistas.push((*p, x));
