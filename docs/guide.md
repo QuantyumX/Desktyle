@@ -2,7 +2,7 @@
 
 Open **Customize** from the Desktyle icon next to the clock. **Help**, inside it, shows every feature.
 
-After installing, only **Containers** and a clock widget are on. Turn on the rest in **Modules**.
+After installing, **Containers**, **Widgets** (a clock), **Wallpapers** and **Icons** are on, and Desktyle starts with Windows. Turn on the rest in **Modules**.
 
 ## Containers
 
@@ -58,13 +58,21 @@ Shows what is playing in Spotify, YouTube Music and YouTube, or plays your own f
 
 Wallpaper Engine scenes need Wallpaper Engine installed, but not running. Texts, clocks, rigged characters and scripts in scenes are not supported.
 
-Web wallpapers need `modulos\WebView2Loader.dll`, which is in the release.
+Web wallpapers need `modulos\WebView2Loader.dll`, which the installer includes.
+
+## Start menu
+
+Search finds programs and Windows settings. You can turn the settings off in **Customize > Start menu**.
+
+The phone panel shows your phone next to the menu. It needs Phone Link and is off by default.
 
 ## Taskbar
 
 Desktyle hides the Windows taskbar and restores it on exit. Right-click an empty area > **Back to the Windows taskbar** to switch back.
 
 ## Files
+
+The program installs to `%LOCALAPPDATA%\Programs\Desktyle` unless you pick another folder.
 
 `%APPDATA%\Desktyle` holds `desktyle.toml` (settings) and `copias` (backups).
 
