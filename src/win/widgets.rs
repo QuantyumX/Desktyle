@@ -481,9 +481,8 @@ pub fn en_barra(piezas: &[(Pieza, Rect)], escala: f32, x: i32, y: i32) -> Option
     Some(boton.map_or(EnBarra::Pieza(*p), |i| EnBarra::Boton(PULSACIONES[i])))
 }
 
-pub fn barra(l: &mut Lienzo, t: &mut Texto, e: &Estilo, piezas: &[(Pieza, Rect)], escala: f32, d: &mut Datos, raton: Option<(i32, i32)>) {
+pub fn barra(l: &mut Lienzo, t: &mut Texto, e: &Estilo, piezas: &[(Pieza, Rect)], escala: f32, d: &mut Datos, sobre: Option<EnBarra>) {
     let mut p = Pluma { l, t, e, escala };
-    let sobre = raton.and_then(|(x, y)| en_barra(piezas, escala, x, y));
     let (c, px) = (e.texto_color, p.s(12));
     for (pieza, r) in piezas {
         let encima = matches!(sobre, Some(EnBarra::Pieza(q)) if q == *pieza);

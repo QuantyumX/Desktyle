@@ -6,8 +6,8 @@ use super::menu::{self, Op};
 use super::musica::Pulsacion;
 use super::util::*;
 use super::widgets::{self, EnBarra};
-use super::{ajustes, archivos, con, dock, editar, modo, panel, App, M_BARRA};
-use crate::barra::{hueco, llevar, ordenar, repartir, Pieza};
+use super::{ajustes, animar, archivos, con, dock, editar, modo, panel, App, M_BARRA};
+use crate::barra::{acercar, hueco, llevar, ordenar, repartir, Pieza};
 use crate::idioma::t;
 use crate::geometria::{esc, Rect};
 use crate::lienzo::Lienzo;
@@ -28,6 +28,8 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 pub const CLASE: PCWSTR = w!("ParcelaBarra");
 const MUSICA_MIN: i32 = 150;
+const T_ANIMA: usize = 1;
+const T_AGARRE: usize = 2;
 
 const SUYA: PCWSTR = if cfg!(feature = "wine") { w!("BarraDePrueba") } else { w!("Shell_TrayWnd") };
 
@@ -182,6 +184,14 @@ pub struct Barra {
     raton: Option<(i32, i32)>,
     pulsada: Option<(Pieza, i32)>,
     movida: bool,
+    /// Held long enough to be about to move.
+    agarrada: bool,
+    /// From the mouse to the edge of the pressed one.
+    agarre: i32,
+    /// Where each one is drawn, on the screen. It glides towards its place in `piezas`.
+    vistas: Vec<(Pieza, f32)>,
+    pintado: Rect,
+    paso: Option<Instant>,
     padre: Option<HWND>,
     rechaza: Option<HWND>,
     muestra: Vec<(usize, u32)>,
@@ -293,6 +303,7 @@ impl App {
     pub fn barra_al_dia(&mut self) {
         if !self.cfg.barra.activa {
             if let Some(h) = std::mem::take(&mut self.barra).hwnd {
+                super::reloj::quitar(h, T_ANIMA);
                 unsafe {
                     let _ = DestroyWindow(h);
                 }
@@ -313,6 +324,8 @@ impl App {
         let quiere = if super::tareas::ventana().is_some() { None } else { de_windows().filter(|h| Some(*h) != b.rechaza) };
         if b.hwnd.is_some_and(|h| !unsafe { IsWindow(Some(h)) }.as_bool() || b.padre != quiere) {
             if let Some(h) = b.hwnd.take() {
+                super::reloj::quitar(h, T_ANIMA);
+                b.paso = None;
                 unsafe {
                     let _ = DestroyWindow(h);
                 }
@@ -397,14 +410,17 @@ impl App {
         if !b.movida && (x - desde).abs() < esc(5, b.escala) {
             return;
         }
-        b.movida = true;
+        if !std::mem::replace(&mut b.movida, true) {
+            self.barra_pintar();
+        }
+        let b = &self.barra;
         let otro_lado = match self.cfg.barra.lado {
             Alineacion::Derecha => (x < b.marco.x - b.marco.w / 2).then_some(Alineacion::Izquierda),
             _ => (x > b.marco.der() + b.marco.w / 2).then_some(Alineacion::Derecha),
         };
         if let Some(l) = otro_lado {
             self.cfg.barra.lado = l;
-        } else if let Some(v) = llevar(&b.piezas, cual, x - b.marco.x) {
+        } else if let Some(v) = llevar(&b.piezas, cual, x - b.agarre - b.marco.x) {
             // The hidden ones keep their place after these.
             let resto: Vec<Pieza> = self.cfg.barra.orden.iter().filter(|p| !v.contains(p)).copied().collect();
             self.cfg.barra.orden = [v, resto].concat();
@@ -413,6 +429,17 @@ impl App {
         }
         self.barra_situar();
         self.guardar_pronto();
+    }
+
+    /// Whether it was moved, so it is not a click.
+    fn barra_soltar(&mut self) -> bool {
+        let b = &mut self.barra;
+        let era = b.pulsada.take().is_some();
+        let movida = std::mem::take(&mut b.movida);
+        if era | std::mem::take(&mut b.agarrada) {
+            self.barra_pintar();
+        }
+        movida
     }
 
     pub fn barra_situar(&mut self) {
@@ -433,6 +460,9 @@ impl App {
             }
         } else {
             self.barra.piezas.clear();
+            self.barra.vistas.clear();
+            self.barra.paso = None;
+            super::reloj::quitar(h, T_ANIMA);
             unsafe {
                 let _ = ShowWindow(h, SW_HIDE);
             }
@@ -473,10 +503,45 @@ impl App {
         }
     }
 
+    /// The held one follows the mouse and the rest glide to their places.
+    fn barra_animar(&mut self, h: HWND) -> (Rect, Vec<(Pieza, Rect)>) {
+        let tope = la_de_abajo().map_or(self.barra.marco, marco_de);
+        let b = &mut self.barra;
+        let dt = match b.paso {
+            _ if !animar::activas() => f32::INFINITY,
+            Some(t) => t.elapsed().as_secs_f32().min(0.05),
+            None => 0.016,
+        };
+        let llevada = b.pulsada.filter(|_| b.movida).map(|p| p.0);
+        let mut sigue = llevada.is_some();
+        let mut vistas = Vec::with_capacity(b.piezas.len());
+        for (p, r) in &b.piezas {
+            let meta = (b.marco.x + r.x) as f32;
+            let x = if llevada == Some(*p) {
+                (cursor().x - b.agarre).clamp(tope.x, (tope.der() - r.w).max(tope.x)) as f32
+            } else {
+                b.vistas.iter().find(|v| v.0 == *p).map_or(meta, |v| acercar(v.1, meta, dt))
+            };
+            sigue |= x != meta;
+            vistas.push((*p, x));
+        }
+        b.vistas = vistas;
+        b.paso = sigue.then(Instant::now);
+        if sigue {
+            super::reloj::poner(h, T_ANIMA);
+        } else {
+            super::reloj::quitar(h, T_ANIMA);
+        }
+        let v: Vec<(Pieza, Rect)> = b.piezas.iter().zip(&b.vistas).map(|((p, r), (_, x))| (*p, Rect { x: x.round() as i32, ..*r })).collect();
+        let (de, hasta) = (v.iter().map(|p| p.1.x).min().unwrap_or(b.marco.x), v.iter().map(|p| p.1.der()).max().unwrap_or(b.marco.der()));
+        b.pintado = Rect { x: de, w: hasta - de, ..b.marco };
+        (b.pintado, v.into_iter().map(|(p, r)| (p, Rect { x: r.x - de, ..r })).collect())
+    }
+
     fn barra_pintar(&mut self) {
+        let Some(h) = self.barra.hwnd.filter(|_| self.barra.visible) else { return };
+        let (r, piezas) = self.barra_animar(h);
         let b = &self.barra;
-        let Some(h) = b.hwnd.filter(|_| b.visible) else { return };
-        let r = b.marco;
         let Some(mut buf) = Bufer::nuevo(r.w, r.h) else { return };
         let dc = buf.dc;
         let e = estilo(&self.cfg);
@@ -486,12 +551,25 @@ impl App {
             marco(&mut l, Rect::new(0, 0, r.w, r.h), &e, b.escala, false);
         }
         let (escala, vivo) = (b.escala, self.cfg.barra.como_parcelas && b.dudas.is_none());
-        let raton = b.raton;
-        widgets::barra(&mut l, &mut self.texto, &e, &b.piezas, b.escala, &mut self.datos, raton);
+        let agarrada = b.pulsada.filter(|_| b.agarrada || b.movida).map(|p| p.0);
+        let sobre = if agarrada.is_some() { None } else { widgets_en(self) };
+        let (suya, otras): (Vec<_>, Vec<_>) = piezas.into_iter().partition(|p| Some(p.0) == agarrada);
+        widgets::barra(&mut l, &mut self.texto, &e, &otras, escala, &mut self.datos, sobre);
+        if let [(p, z)] = suya[..] {
+            // It goes over the others, so what is under it is not seen through.
+            if !self.cfg.barra.como_parcelas {
+                for y in z.y.max(0)..z.aba().min(r.h) {
+                    l.px[(y * r.w + z.x) as usize..(y * r.w + z.der()) as usize].fill(0);
+                }
+            }
+            widgets::barra(&mut l, &mut self.texto, &e, &suya, escala, &mut self.datos, Some(EnBarra::Pieza(p)));
+        }
         let cinta = if vivo { movimiento::borde(&mut buf, Rect::new(0, 0, r.w, r.h), &e, escala, 100) } else { None };
         let o = self.barra.padre.map_or((0, 0), |p| (marco_de(p).x, marco_de(p).y));
         unsafe {
-            if self.barra.dudas.is_some() {
+            if self.barra.paso.is_some() {
+                self.barra.muestra.clear();
+            } else if self.barra.dudas.is_some() {
                 self.barra.pintada = Some(Instant::now());
                 let px = buf.px();
                 self.barra.muestra = (0..px.len()).filter(|i| px[*i] >> 24 == 255).map(|i| (i, px[i])).collect();
@@ -508,7 +586,7 @@ impl App {
         if cambia {
             self.barra_pintar();
         }
-        let nombre = match widgets_en(self) {
+        let nombre = match widgets_en(self).filter(|_| !self.barra.movida && !self.barra.agarrada) {
             Some(EnBarra::Boton(p)) => Some(p.nombre()),
             Some(EnBarra::Pieza(Pieza::Inicio)) => Some(t("Menú de inicio")),
             _ => None,
@@ -559,7 +637,11 @@ fn abrir_menu(h: HWND) {
 }
 
 pub unsafe extern "system" fn proceso(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    let xy = (lp.0 as i16 as i32, (lp.0 >> 16) as i16 as i32);
+    let mut xy = (lp.0 as i16 as i32, (lp.0 >> 16) as i16 as i32);
+    if (WM_MOUSEFIRST..WM_MOUSEWHEEL).contains(&m) {
+        // While they glide, the window doesn't start where it will end up.
+        xy.0 += con(|a| a.barra.pintado.x - a.barra.marco.x).unwrap_or(0);
+    }
     match m {
         WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
         WM_ERASEBKGND => return LRESULT(1),
@@ -567,22 +649,40 @@ pub unsafe extern "system" fn proceso(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -
             SetCapture(h);
             con(|a| {
                 let b = &mut a.barra;
-                let pieza = b.piezas.iter().find(|p| p.1.contiene(xy.0, xy.1)).map(|p| p.0);
-                (b.pulsada, b.movida) = (pieza.map(|p| (p, b.marco.x + xy.0)), false);
+                let pieza = b.piezas.iter().find(|p| p.1.contiene(xy.0, xy.1)).copied();
+                if let Some((p, r)) = pieza {
+                    b.agarre = xy.0 - r.x;
+                    b.pulsada = Some((p, b.marco.x + xy.0));
+                    if !a.cfg.general.bloquear {
+                        SetTimer(Some(h), T_AGARRE, 200, None);
+                    }
+                }
+                (b.movida, b.agarrada) = (false, false);
             });
         }
         WM_LBUTTONUP => {
-            let movida = con(|a| {
-                a.barra.pulsada = None;
-                std::mem::take(&mut a.barra.movida)
-            });
+            let movida = con(|a| a.barra_soltar());
             let _ = ReleaseCapture();
             if movida != Some(true) {
                 pulsar(xy.0, xy.1);
             }
         }
         WM_CAPTURECHANGED => {
-            con(|a| (a.barra.pulsada, a.barra.movida) = (None, false));
+            con(|a| a.barra_soltar());
+        }
+        WM_TIMER if wp.0 == T_ANIMA => {
+            super::reloj::visto(h, T_ANIMA);
+            con(|a| a.barra_pintar());
+        }
+        WM_TIMER if wp.0 == T_AGARRE => {
+            let _ = KillTimer(Some(h), T_AGARRE);
+            con(|a| {
+                if a.barra.pulsada.is_some() {
+                    a.barra.agarrada = true;
+                    a.barra_pintar();
+                    a.letrero_sobre(h, None);
+                }
+            });
         }
         WM_MBUTTONUP => {
             con(|a| a.musica_pulsar(Fuente::Ambas, Pulsacion::Alternar));

@@ -660,6 +660,7 @@ mod fuente {
     struct Suelto {
         ventana: isize,
         de: Procesos,
+        musica: bool,
     }
 
     unsafe fn ventana_con_titulo(pid: u32) -> Vec<(isize, String)> {
@@ -701,9 +702,10 @@ mod fuente {
             let con_nombre = ventanas.iter().find_map(|(h, t)| Some((*h, reproductores::de_la_ventana(&p, t)?)));
             // Some never write the song in the title: then the name of the player is shown.
             let (ventana, (titulo, artista)) = con_nombre.or_else(|| ventanas.first().filter(|_| suena).map(|(h, t)| (*h, (t.clone(), String::new()))))?;
-            Some((Suelto { ventana, de }, Cancion { titulo, artista, sonando: suena, leida: Some(Instant::now()), ..Default::default() }))
+            let musica = ventanas.iter().any(|(_, t)| reproductores::suelto_de_musica(&p, t));
+            Some((Suelto { ventana, de, musica }, Cancion { titulo, artista, sonando: suena, leida: Some(Instant::now()), ..Default::default() }))
         };
-        (0..v.GetCount().ok()?).filter_map(una).max_by_key(|x| x.1.sonando)
+        (0..v.GetCount().ok()?).filter_map(una).max_by_key(|x| (x.0.musica, x.1.sonando))
     }
 
     fn sonando(s: &Sesion) -> bool {
@@ -742,7 +744,7 @@ mod fuente {
                     let id = s.SourceAppUserModelId().map(|t| t.to_string()).unwrap_or_default();
                     let p = s.TryGetMediaPropertiesAsync().ok().and_then(|p| p.join().ok());
                     let texto = |r: Option<Result<windows::core::HSTRING>>| r.and_then(|t| t.ok()).map(|t| t.to_string()).unwrap_or_default();
-                    Candidata { titulo: texto(p.as_ref().map(|p| p.Title())), artista: texto(p.as_ref().map(|p| p.Artist())), sonando: sonando(s), actual: actual.as_ref() == Some(s), id }
+                    Candidata { musica: reproductores::es_musica(&id, &texto(p.as_ref().map(|p| p.AlbumTitle()))), titulo: texto(p.as_ref().map(|p| p.Title())), artista: texto(p.as_ref().map(|p| p.Artist())), sonando: sonando(s), actual: actual.as_ref() == Some(s), id }
                 })
                 .collect();
             Ok(v)
@@ -812,8 +814,14 @@ mod fuente {
         pub fn leer(&mut self) -> Option<Cancion> {
             let s = self.sesion().ok();
             let suena = s.as_ref().is_some_and(sonando);
-            let otro = if suena { None } else { unsafe { buscar_suelto(&self.candidatas) } };
-            if let Some((x, c)) = otro.filter(|(_, c)| c.sonando || s.is_none() || self.suelto.is_some()) {
+            let musica = reproductores::elegir(&self.candidatas, &self.previa).is_some_and(|i| self.candidatas[i].musica);
+            let otro = if suena && musica { None } else { unsafe { buscar_suelto(&self.candidatas) } };
+            let gana = |x: &Suelto, c: &Cancion| match (x.musica, musica) {
+                (true, false) => true,
+                (false, true) => false,
+                _ => !suena && (c.sonando || s.is_none() || self.suelto.is_some()),
+            };
+            if let Some((x, c)) = otro.filter(|(x, c)| gana(x, c)) {
                 self.suelto = Some(x);
                 return Some(c);
             }

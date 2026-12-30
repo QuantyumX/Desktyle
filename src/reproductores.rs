@@ -140,11 +140,29 @@ pub fn de_la_ventana(programa: &str, ventana: &str) -> Option<(String, String)> 
     }
 }
 
+/// Players of music, not of any video. The first is YouTube Music installed from a browser.
+const DE_MUSICA: [&str; 27] = [
+    "_crx_cinhimbnkk", "music.youtube", "youtube-music", "youtubemusic", "youtube music", "ytmd", "spotify", "metrolist", "applemusic", "itunes", "tidal", "deezer", "qobuz", "amazonmusic", "amazon music",
+    "soundcloud", "zunemusic", "foobar2000", "musicbee", "aimp", "winamp", "dopamine", "strawberry", "clementine", "harmonoid", "nuclear", "plexamp",
+];
+
+/// Browsers don't say which page it is, but only music pages give the album.
+pub fn es_musica(id: &str, album: &str) -> bool {
+    alguna(&DE_MUSICA, &id.to_lowercase()) || !album.trim().is_empty()
+}
+
+/// Players of both things show the file they have open.
+pub fn suelto_de_musica(programa: &str, ventana: &str) -> bool {
+    let v = ventana.to_lowercase();
+    es_musica(&sin_exe(programa), "") || ARCHIVOS[..9].iter().any(|x| v.contains(&format!(".{x}")))
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Candidata {
     pub id: String,
     pub titulo: String,
     pub artista: String,
+    pub musica: bool,
     pub sonando: bool,
     pub actual: bool,
 }
@@ -155,8 +173,9 @@ impl Candidata {
     }
 }
 
+/// Music goes before any video, even paused. The video shows when there is no music open.
 pub fn elegir(v: &[Candidata], previa: &(String, String)) -> Option<usize> {
-    let puntos = |c: &Candidata| (c.sonando, c.id == previa.0, c.id == previa.0 && c.titulo == previa.1, c.actual);
+    let puntos = |c: &Candidata| (c.musica, c.sonando, c.id == previa.0, c.id == previa.0 && c.titulo == previa.1, c.actual);
     (0..v.len()).rev().filter(|i| v[*i].cuenta()).max_by_key(|i| puntos(&v[*i]))
 }
 
@@ -172,7 +191,7 @@ mod pruebas {
     const WHATSAPP: &str = "5319275A.WhatsAppDesktop_cv1g1gvanyjgm!App";
 
     fn c(id: &str, titulo: &str, artista: &str, sonando: bool, actual: bool) -> Candidata {
-        Candidata { id: id.into(), titulo: titulo.into(), artista: artista.into(), sonando, actual }
+        Candidata { musica: es_musica(id, ""), id: id.into(), titulo: titulo.into(), artista: artista.into(), sonando, actual }
     }
 
     fn previa(id: &str, titulo: &str) -> (String, String) {
@@ -246,12 +265,25 @@ mod pruebas {
     }
 
     #[test]
+    fn la_musica_en_pausa_va_antes_que_un_video() {
+        const YT_MUSIC: &str = "Chrome._crx_cinhimbnkkghhklpknlkffjgod";
+        let v = [c("Chrome", "Un vídeo", "Un canal", true, true), c(YT_MUSIC, "Tema", "Grupo", false, false)];
+        assert_eq!(elegir(&v, &previa("Chrome", "Un vídeo")), Some(1));
+        assert_eq!(elegir(&v[..1], &previa(YT_MUSIC, "Tema")), Some(0), "sin música, el vídeo");
+        let v = [v[0].clone(), v[1].clone(), c("Spotify.exe", "Otro", "X", true, false)];
+        assert_eq!(elegir(&v, &previa(YT_MUSIC, "Tema")), Some(2), "de dos de música, la que suena");
+        assert!(es_musica("Chrome", "Un disco") && !es_musica("Chrome", " ") && !es_musica("www.youtube.com-1234_x!App", ""));
+        assert!(es_musica("Metrolist.Desktop", "") && es_musica("music.youtube.com-8BF5F2E6_x!App", ""));
+        assert!(suelto_de_musica("vlc.exe", "Grupo - Tema.mp3 - VLC") && !suelto_de_musica("vlc.exe", "pelicula.mp4 - VLC") && suelto_de_musica("AIMP.exe", "Tema"));
+    }
+
+    #[test]
     fn entre_dos_canciones() {
-        let v = [c("Spotify.exe", "A", "X", true, true), c("Chrome", "B", "Y", true, false)];
-        assert_eq!(elegir(&v, &previa("Chrome", "B")), Some(1), "sigue la que estaba");
-        let v = [c("Spotify.exe", "A", "X", true, false), c("Chrome", "B", "Y", false, true)];
-        assert_eq!(elegir(&v, &previa("Chrome", "B")), Some(0), "gana la que suena");
-        let v = [c("Chrome", "B", "Y", false, false), c("Spotify.exe", "A", "X", false, true)];
+        let v = [c("Spotify.exe", "A", "X", true, true), c("AIMP.exe", "B", "Y", true, false)];
+        assert_eq!(elegir(&v, &previa("AIMP.exe", "B")), Some(1), "sigue la que estaba");
+        let v = [c("Spotify.exe", "A", "X", true, false), c("AIMP.exe", "B", "Y", false, true)];
+        assert_eq!(elegir(&v, &previa("AIMP.exe", "B")), Some(0), "gana la que suena");
+        let v = [c("AIMP.exe", "B", "Y", false, false), c("Spotify.exe", "A", "X", false, true)];
         assert_eq!(elegir(&v, &previa("", "")), Some(1), "en pausa, la de Windows");
     }
 }
