@@ -15,6 +15,8 @@
 
 <p align="center"><img src="images/desktop.gif" alt="A desktop customized with Desktyle" width="960"></p>
 
+<p align="center"><img src="images/desktop-real.jpg" alt="Desktyle on a real desktop" width="960"></p>
+
 ## Features
 
 Each module has its own switch. Modules that are off are not loaded. A new install starts with containers and a clock.
