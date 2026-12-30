@@ -1,7 +1,7 @@
 //! Start button icons, and the patch that imitates the taskbar behind them.
 
 use crate::color::Color;
-use crate::geometria::Rect;
+use crate::geometria::{esc, Rect};
 use crate::lienzo::{Imagen, Lienzo};
 use crate::logo;
 use crate::modelo::IconoInicio::{self, *};
@@ -126,6 +126,13 @@ pub fn tapa(boton: Rect, icono: i32, escala: f32) -> Rect {
     Rect::new(boton.x + (boton.w - lado) / 2, boton.y + (boton.h - lado) / 2, lado, lado)
 }
 
+/// `None` while the taskbar is too low to hold anything, as when it hides or Explorer restarts.
+pub fn sitio_propio(barra: Rect, tiempo: Option<Rect>, escala: f32) -> Option<Rect> {
+    let (m, w) = (esc(4, escala), esc(44, escala));
+    let x = tiempo.filter(|t| t.x < barra.x + barra.w / 4).map_or(barra.x + 2 * m, |t| t.der() + m);
+    Some(Rect::new(x, barra.y + m, w, barra.h - 2 * m)).filter(|r| r.h > 0)
+}
+
 /// Fills a rectangle from its surrounding pixels, so gradients and the hover glow are kept.
 pub fn placa(borde: &[u32], w: i32, h: i32) -> Vec<u32> {
     let en = |x: i32, y: i32| borde[(y * (w + 2) + x) as usize];
@@ -193,5 +200,16 @@ mod pruebas {
         let mut i = Imagen { w: 3, h: 1, px: vec![0, 0x8010_2030, 0xFFFF_FFFF] };
         pintar(&mut i, Color(255, 0, 100));
         assert_eq!(i.px, [0, 0x8080_0032, 0xFFFF_0064]);
+    }
+
+    #[test]
+    fn el_propio_va_a_la_esquina_o_tras_el_tiempo() {
+        let barra = Rect::new(0, 1020, 1920, 60);
+        assert_eq!(sitio_propio(barra, None, 1.25), Some(Rect::new(10, 1025, 55, 50)));
+        assert_eq!(sitio_propio(barra, Some(Rect::new(8, 1020, 190, 60)), 1.25).unwrap().x, 203);
+        assert_eq!(sitio_propio(barra, Some(Rect::new(1500, 1020, 190, 60)), 1.25).unwrap().x, 10);
+        for h in [0, 2, 10] {
+            assert_eq!(sitio_propio(Rect { h, ..barra }, None, 1.25), None);
+        }
     }
 }

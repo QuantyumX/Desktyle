@@ -225,7 +225,7 @@ fn quien_llena(barra: HWND) -> Option<HWND> {
 
 pub fn a_la_vista(barra: HWND) -> bool {
     let r = marco_de(barra);
-    if !unsafe { IsWindowVisible(barra) }.as_bool() || r.h > r.w || pantalla_llena(barra) {
+    if !unsafe { IsWindowVisible(barra) }.as_bool() || r.h <= 0 || r.h > r.w || pantalla_llena(barra) {
         return false;
     }
     let p = pantalla_de(barra);
@@ -416,7 +416,7 @@ impl App {
         let libre = hueco(r, ocupados, derecha, total, s(6))?;
         let sitios = repartir(&quiere, libre.w, entre);
         let ancho = sitios.last().map(|(_, x, w)| x + w)?;
-        let alto = r.h - 2 * s(4);
+        let alto = Some(r.h - 2 * s(4)).filter(|h| *h > 0)?;
         let x = if derecha { libre.der() - ancho } else { libre.x };
         let piezas = sitios.into_iter().map(|(p, x, w)| (p, Rect::new(x, 0, w, alto))).collect();
         Some((Rect::new(x, r.y + s(4), ancho, alto), piezas, escala))

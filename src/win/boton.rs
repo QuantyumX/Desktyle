@@ -3,7 +3,7 @@
 use super::barra::{a_la_vista, clasica, de_windows, marco_de, raices, tras_la_barra};
 use super::util::*;
 use super::{iconos, modo, App};
-use crate::boton::{dibujar, distintos, pintar, placa, tapa, vale};
+use crate::boton::{dibujar, distintos, pintar, placa, sitio_propio, tapa, vale};
 use crate::color::Color;
 use crate::geometria::{esc, Rect};
 use crate::lienzo::{Imagen, Lienzo};
@@ -241,6 +241,9 @@ fn estampar(px: &mut [u32], (w, a): (i32, i32), img: &Imagen, lado: i32) {
 }
 
 unsafe fn poner(h: HWND, r: Rect, padre: Option<HWND>, fondo: &[u32], img: Option<&Imagen>, px: i32, brillo: bool) -> Vec<(usize, u32)> {
+    if r.w <= 0 || r.h <= 0 {
+        return vec![];
+    }
     let Some(mut buf) = Bufer::nuevo(r.w, r.h) else { return vec![] };
     let lisa = placa(fondo, r.w, r.h);
     buf.px().copy_from_slice(&lisa);
@@ -322,12 +325,6 @@ impl Capas {
     }
 }
 
-fn sitio_propio(barra: Rect, tiempo: Option<Rect>, escala: f32) -> Rect {
-    let (m, w) = (esc(4, escala), esc(44, escala));
-    let x = tiempo.filter(|t| t.x < barra.x + barra.w / 4).map_or(barra.x + 2 * m, |t| t.der() + m);
-    Rect::new(x, barra.y + m, w, barra.h - 2 * m)
-}
-
 unsafe fn bucle(mut pedido: Pedido, recibe: Receiver<Pedido>, estado: Arc<Mutex<String>>) {
     let mut capas = Capas::default();
     let (mut modo, mut para, mut porque) = (Modo::Pasa, None, "");
@@ -394,7 +391,7 @@ unsafe fn bucle(mut pedido: Pedido, recibe: Receiver<Pedido>, estado: Arc<Mutex<
                 (hecho, puesto, propio) = (Some((px, claro, icono(&pedido, px))), None, None);
             }
             let r = if separado { Rect::new(boton.x, boton.y + esc(3, escala), boton.w, boton.h - 2 * esc(3, escala)) } else { tapa(boton, px, escala) };
-            let izquierdo = capas.propia.map(|c| (c, sitio_propio(marco_de(barra), busca.tiempo(barra), escala)));
+            let izquierdo = capas.propia.and_then(|c| Some((c, sitio_propio(marco_de(barra), busca.tiempo(barra), escala)?)));
             let mut p = POINT::default();
             let _ = GetCursorPos(&mut p);
             if boton.contiene(p.x, p.y) || izquierdo.is_some_and(|(_, r)| r.contiene(p.x, p.y)) {
@@ -513,10 +510,13 @@ mod pruebas {
     use super::*;
 
     #[test]
-    fn el_propio_va_a_la_esquina_o_tras_el_tiempo() {
-        let barra = Rect::new(0, 1020, 1920, 60);
-        assert_eq!(sitio_propio(barra, None, 1.25), Rect::new(10, 1025, 55, 50));
-        assert_eq!(sitio_propio(barra, Some(Rect::new(8, 1020, 190, 60)), 1.25).x, 203);
-        assert_eq!(sitio_propio(barra, Some(Rect::new(1500, 1020, 190, 60)), 1.25).x, 10);
+    fn con_la_barra_encogida_no_se_cierra() {
+        let img = Imagen { w: 4, h: 4, px: vec![u32::MAX; 16] };
+        for r in [Rect::new(10, 1025, 55, -10), Rect::new(10, 1025, 55, 0), Rect::new(10, 1025, -4, 50)] {
+            unsafe {
+                poner_propio(HWND::default(), r, None, &img, 24, true);
+                assert!(poner(HWND::default(), r, None, &[0; 200], Some(&img), 24, true).is_empty());
+            }
+        }
     }
 }

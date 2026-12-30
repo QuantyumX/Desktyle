@@ -139,7 +139,9 @@ pub fn pct(v: i32) -> u8 {
 }
 
 impl<'a> Lienzo<'a> {
+    /// A window can end up with no room (the taskbar shrinks while it hides): then nothing is drawn.
     pub fn nuevo(w: i32, h: i32, px: &'a mut [u32]) -> Self {
+        let (w, h) = (w.max(0), h.max(0));
         assert!(px.len() >= (w * h) as usize);
         Lienzo { w, h, px, recorte: Rect::new(0, 0, w, h) }
     }
@@ -205,7 +207,7 @@ impl<'a> Lienzo<'a> {
 
     fn bandas(&mut self, r: Rect, radio: f32, color: impl Fn(i32) -> u32) {
         let (x0, y0, x1, y1) = self.limites(r);
-        if x0 >= x1 {
+        if x0 >= x1 || y0 >= y1 {
             return;
         }
         let k = radio.clamp(0., r.w.min(r.h) as f32 / 2.).ceil() as i32;
@@ -662,5 +664,22 @@ mod pruebas {
         l.caja(Rect::new(0, 0, 10, 10), 0., Color::BLANCO, 255);
         assert_eq!(antes, Rect::new(0, 0, 10, 10));
         assert_eq!(b.iter().filter(|p| **p != 0).count(), 9);
+    }
+
+    #[test]
+    fn sin_sitio_no_dibuja_ni_falla() {
+        for (w, h) in [(55, -10), (-10, 55), (-10, -10), (0, 40), (40, 0)] {
+            // The same single pixel that `Bufer` hands out for an empty window.
+            let mut b = vec![0u32; (w.max(1) * h.max(1)) as usize];
+            let img = Imagen { w: 4, h: 4, px: vec![u32::MAX; 16] };
+            let r = Rect::new(0, 0, w, h);
+            let mut l = Lienzo::nuevo(w, h, &mut b);
+            l.caja(r, h as f32 * 0.12, Color::BLANCO, 255);
+            l.caja_degradada(r, 4., Color::NEGRO, Color::BLANCO, Hacia::Diagonal, 255);
+            l.contorno(r, 4., 2., Color::BLANCO, 255);
+            l.imagen(&img, 0, 0, 255);
+            l.imagen_en(&img, 0., 0., w as f32, h as f32, 255);
+            assert!(b.iter().all(|p| *p == 0));
+        }
     }
 }
