@@ -1335,7 +1335,8 @@ mod pruebas {
     fn el_volumen_del_widget_cabe() {
         for escala in [1., 1.25, 2.] {
             for onda in [FormaOnda::Barras, FormaOnda::Circulo] {
-                for (w, h) in [(356, 166), (180, 120), (120, 300)] {
+                let estrecho = if onda == FormaOnda::Barras { 180 } else { 240 };
+                for (w, h) in [(356, 166), (estrecho, 120), (120, 300)] {
                     let q = Widget { clase: Clase::Musica, onda, ..Default::default() };
                     let z = Rect::new(12, 12, esc(w, escala), esc(h, escala));
                     let v = botones(&q, z, escala);

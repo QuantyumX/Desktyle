@@ -2073,21 +2073,6 @@ fn tareas(ui: &mut Ui, cfg: &mut Config, animaciones: bool, fallo: Option<&'stat
     if let Some(f) = fallo {
         ui.nota(f);
     }
-    ui.segmentos("Programas", &mut k.centrados, &[(false, "A la izquierda"), (true, "En el centro")]);
-    if k.centrados {
-        ui.interruptor("Inicio en la esquina", "", &mut k.inicio_aparte);
-    }
-    ui.segmentos("Inicio abre", &mut propio, &[(false, "El de Windows"), (true, "El de Desktyle")]);
-    ui.segmentos("Ventanas abiertas", &mut k.nombres, &[(false, "Solo el icono"), (true, "Con su título")]);
-    ui.interruptor("Miniaturas de las ventanas", "", &mut k.miniaturas);
-    if animaciones {
-        ui.interruptor("Animaciones de los botones", "", &mut k.animada);
-    }
-    if !k.nombres {
-        ui.interruptor("Botón apilado con varias ventanas", "", &mut k.apilados);
-    }
-    ui.deslizador("Tamaño de los iconos", &mut k.icono, 16, 40, " px");
-    ui.deslizador("Espacio para cada icono", &mut k.entre, 36, 80, " px");
     ui.titulo("Fondo de la barra");
     let mut n = [Tareas::SOLIDA, 55, 0].into_iter().position(|v| v == k.opacidad);
     let antes = n;
@@ -2113,6 +2098,22 @@ fn tareas(ui: &mut Ui, cfg: &mut Config, animaciones: bool, fallo: Option<&'stat
             ac.push(Accion::ColorSuelto(31, r));
         }
     }
+    ui.titulo("Iconos");
+    ui.segmentos("Programas", &mut k.centrados, &[(false, "A la izquierda"), (true, "En el centro")]);
+    if k.centrados {
+        ui.interruptor("Inicio en la esquina", "", &mut k.inicio_aparte);
+    }
+    ui.segmentos("Inicio abre", &mut propio, &[(false, "El de Windows"), (true, "El de Desktyle")]);
+    ui.segmentos("Ventanas abiertas", &mut k.nombres, &[(false, "Solo el icono"), (true, "Con su título")]);
+    ui.interruptor("Miniaturas de las ventanas", "", &mut k.miniaturas);
+    if animaciones {
+        ui.interruptor("Animaciones de los botones", "", &mut k.animada);
+    }
+    if !k.nombres {
+        ui.interruptor("Botón apilado con varias ventanas", "", &mut k.apilados);
+    }
+    ui.deslizador("Tamaño de los iconos", &mut k.icono, 16, 40, " px");
+    ui.deslizador("Espacio para cada icono", &mut k.entre, 36, 80, " px");
     ui.titulo("Botones");
     let (e, s) = (Estilo { borde_grosor: 0, redondeo: 4, ..super::tareas::muestra(cfg) }, ui.s);
     let k = &mut cfg.tareas;

@@ -215,7 +215,7 @@ fn quien_llena(barra: HWND) -> Option<HWND> {
         if f.is_invalid() || f == GetDesktopWindow() || escritorio::es_escritorio(f) || !cubre(marco_de(f), pantalla_de(barra)) {
             return None;
         }
-        if matches!(escritorio::clase(f).as_str(), "Windows.UI.Core.CoreWindow" | "XamlExplorerHostIslandWindow" | "Shell_TrayWnd" | "ForegroundStaging") {
+        if matches!(escritorio::clase(f).as_str(), "Windows.UI.Core.CoreWindow" | "XamlExplorerHostIslandWindow" | "Shell_TrayWnd" | "ForegroundStaging" | "ParcelaLlevar") {
             return None;
         }
         let mut pid = 0;

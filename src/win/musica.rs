@@ -778,12 +778,13 @@ mod fuente {
         pub fn pulsar(&mut self, p: Pulsacion) {
             if let Some(s) = &self.suelto {
                 let orden = match p {
-                    Pulsacion::Anterior => APPCOMMAND_MEDIA_PREVIOUSTRACK,
-                    Pulsacion::Alternar => APPCOMMAND_MEDIA_PLAY_PAUSE,
-                    Pulsacion::Siguiente => APPCOMMAND_MEDIA_NEXTTRACK,
+                    // APPCOMMAND_MEDIA_PREVIOUSTRACK, _PLAY_PAUSE and _NEXTTRACK.
+                    Pulsacion::Anterior => 12isize,
+                    Pulsacion::Alternar => 14,
+                    Pulsacion::Siguiente => 11,
                 };
                 let h = HWND(s.ventana as *mut _);
-                let _ = unsafe { PostMessageW(Some(h), WM_APPCOMMAND, WPARAM(s.ventana as usize), LPARAM((orden.0 as isize) << 16)) };
+                let _ = unsafe { PostMessageW(Some(h), WM_APPCOMMAND, WPARAM(s.ventana as usize), LPARAM(orden << 16)) };
                 return;
             }
             let Ok(s) = self.sesion() else { return };
