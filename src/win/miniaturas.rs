@@ -123,6 +123,11 @@ impl App {
         true
     }
 
+    pub fn miniaturas_de(&self) -> Option<Cosa> {
+        self.miniaturas.as_ref().map(|m| m.ancla)
+    }
+
+    /// Over another icon they stay, and its own wait decides.
     pub fn miniaturas_mirar(&mut self) {
         let Some(m) = &self.miniaturas else { return };
         let p = cursor();
@@ -130,7 +135,7 @@ impl App {
         unsafe {
             let _ = GetWindowRect(m.hwnd, &mut r);
         }
-        if !de_rect(r).contiene(p.x, p.y) && self.tareas.bajo_el_raton() != Some(m.ancla) {
+        if !de_rect(r).contiene(p.x, p.y) && self.tareas.bajo_el_raton().is_none() {
             self.miniaturas_quitar();
         }
     }

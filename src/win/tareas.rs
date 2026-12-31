@@ -45,6 +45,8 @@ const HSHELL_FLASH: u32 = HSHELL_REDRAW | 0x8000;
 const T_RELOJ: usize = 1;
 const T_LETRERO: usize = 2;
 const T_FUERA: usize = 3;
+/// Milliseconds over an icon before its previews open or replace the ones of another.
+const CAMBIO: u32 = 500;
 const T_ANIMA: usize = 4;
 const T_ARRASTRE: usize = 5;
 pub const SIGNOS: &str = "Segoe MDL2 Assets";
@@ -91,6 +93,7 @@ pub struct Tareas {
     desde: i32,
     movido: bool,
     pub bajada: Option<(isize, std::time::Instant)>,
+    quieto: (i32, i32),
     llaman: Vec<isize>,
     botones: Vec<(Cosa, String, Boton)>,
     paso: Option<Instant>,
@@ -1019,7 +1022,7 @@ impl App {
 
     fn tareas_espera(&self) -> u32 {
         let con_miniaturas = self.cfg.tareas.miniaturas && self.tareas.sobre.is_some_and(|c| !self.tareas.ventanas_de(c).is_empty());
-        if con_miniaturas { 500 } else { super::letrero::ESPERA }
+        if con_miniaturas { CAMBIO } else { super::letrero::ESPERA }
     }
 
     fn tareas_llevar(&mut self, a: usize, x: i32) {
@@ -1051,24 +1054,44 @@ impl App {
                 bandeja::raton(a, WM_MOUSEMOVE);
             }
         }
+        let abierta = self.miniaturas_de();
         if self.tareas.sobre == sobre {
+            // On the way to the open previews the mouse may cross another icon. It counts only when it stops there.
+            if let (Some(h), Some((x, y)), true) = (self.tareas.hwnd, xy, abierta.is_some() && sobre.is_some() && abierta != sobre) {
+                let (a, b) = self.tareas.quieto;
+                if (x - a).abs().max((y - b).abs()) > esc(4, self.tareas.escala) {
+                    self.tareas.quieto = (x, y);
+                    unsafe { SetTimer(Some(h), T_LETRERO, CAMBIO, None) };
+                }
+            }
             return;
         }
         self.tareas.sobre = sobre;
+        self.tareas.quieto = xy.unwrap_or_default();
         if self.tareas.movido {
             self.tareas_pintar();
             return;
         }
         if let (None, true, Some(h)) = (sobre, self.miniaturas.is_some(), self.tareas.hwnd) {
-            unsafe { SetTimer(Some(h), T_FUERA, 250, None) };
+            unsafe {
+                let _ = KillTimer(Some(h), T_LETRERO);
+                SetTimer(Some(h), T_FUERA, 250, None);
+            }
             self.tareas_pintar();
             return;
         }
-        let espera = self.tareas_espera();
-        let seguido = self.miniaturas.is_some() && espera < super::letrero::ESPERA;
-        self.tareas_letrero(seguido);
-        if let (Some(h), false) = (self.tareas.hwnd, seguido) {
-            unsafe { SetTimer(Some(h), T_LETRERO, espera, None) };
+        let espera = if abierta.is_some() { CAMBIO } else { self.tareas_espera() };
+        if abierta.is_none() {
+            self.tareas_letrero(false);
+        }
+        if let Some(h) = self.tareas.hwnd {
+            unsafe {
+                if abierta.is_some() && abierta == sobre {
+                    let _ = KillTimer(Some(h), T_LETRERO);
+                } else {
+                    SetTimer(Some(h), T_LETRERO, espera, None);
+                }
+            }
         }
         self.tareas_pintar();
     }
