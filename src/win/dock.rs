@@ -12,6 +12,7 @@ use crate::modelo::*;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::Mutex;
 use std::time::Instant;
 use windows::core::{implement, w, Ref, BOOL, HSTRING, PCWSTR, PWSTR};
 use windows::Win32::Foundation::*;
@@ -663,10 +664,42 @@ unsafe extern "system" fn al_moverse(_: HWINEVENTHOOK, _: u32, h: HWND, objeto: 
     }
 }
 
+/// How the last window of an administrator program answered.
+static MANDADA: Mutex<String> = Mutex::new(String::new());
+
+pub fn informe_de_ordenes() -> String {
+    MANDADA.lock().map(|m| m.clone()).ok().filter(|m| !m.is_empty()).unwrap_or_else(|| "sin usar".into())
+}
+
+/// Windows refuses the usual calls on programs run as administrator, like Task Manager, but takes the ones of the window menu.
+unsafe fn mandar(h: isize, que: u32) {
+    let v = hwnd(h);
+    let bien = match que {
+        SC_RESTORE => ShowWindowAsync(v, SW_RESTORE).as_bool(),
+        SC_MINIMIZE => ShowWindowAsync(v, SW_MINIMIZE).as_bool(),
+        _ => PostMessageW(Some(v), WM_CLOSE, WPARAM(0), LPARAM(0)).is_ok(),
+    };
+    if bien || !IsWindow(Some(v)).as_bool() {
+        return;
+    }
+    let menu = SendMessageTimeoutW(v, WM_SYSCOMMAND, WPARAM(que as usize), LPARAM(0), SMTO_ABORTIFHUNG, 200, None).0 != 0;
+    let falta = que == SC_RESTORE && IsIconic(v).as_bool();
+    if falta {
+        SwitchToThisWindow(v, true);
+    }
+    if let Ok(mut m) = MANDADA.lock() {
+        *m = format!("orden {que:x} a {}: por el menú {menu}, por cambio de ventana {falta}, minimizada {}", escritorio::clase(v), IsIconic(v).as_bool());
+    }
+}
+
+pub fn cerrar(v: &[isize]) {
+    v.iter().for_each(|h| unsafe { mandar(*h, SC_CLOSE) });
+}
+
 pub fn alternar(h: isize, delante: bool) {
     unsafe {
         if delante {
-            let _ = ShowWindowAsync(hwnd(h), SW_MINIMIZE);
+            mandar(h, SC_MINIMIZE);
             return;
         }
         traer_delante(h);
@@ -675,7 +708,7 @@ pub fn alternar(h: isize, delante: bool) {
 
 pub unsafe fn traer_delante(h: isize) {
     if IsIconic(hwnd(h)).as_bool() {
-        let _ = ShowWindowAsync(hwnd(h), SW_RESTORE);
+        mandar(h, SC_RESTORE);
     }
     let _ = SetForegroundWindow(hwnd(h));
 }
@@ -777,9 +810,7 @@ fn menu_de(dock: HWND) {
                 f.swap(i, j);
             }
         }),
-        Orden::Cerrar => v.iter().for_each(|h| unsafe {
-            let _ = PostMessageW(Some(hwnd(*h)), WM_CLOSE, WPARAM(0), LPARAM(0));
-        }),
+        Orden::Cerrar => cerrar(&v),
         Orden::Ajustes => {}
     }
 }

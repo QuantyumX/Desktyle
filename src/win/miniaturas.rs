@@ -315,7 +315,7 @@ pub unsafe extern "system" fn proceso(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -
             .unwrap_or_default();
             let Some(v) = cual else { return LRESULT(0) };
             if aspa || m == WM_MBUTTONUP {
-                let _ = PostMessageW(Some(dock::hwnd(v)), WM_CLOSE, WPARAM(0), LPARAM(0));
+                dock::cerrar(&[v]);
             } else {
                 con(|a| {
                     a.miniaturas_quitar();

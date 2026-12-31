@@ -11,7 +11,7 @@ use windows::core::Interface;
 use windows::Win32::Foundation::*;
 use windows::Win32::System::Com::*;
 use windows::Win32::UI::Shell::{IShellDispatch, Shell};
-use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, SetForegroundWindow, WM_CLOSE, WM_INPUTLANGCHANGEREQUEST};
+use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, SetForegroundWindow, WM_INPUTLANGCHANGEREQUEST};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Orden {
@@ -149,7 +149,7 @@ impl Menu {
             (Orden::Transparente, _) => editar(|c| c.tareas.alternar_transparente()),
             (Orden::Restaurar, _) => self.ventanas.iter().rev().for_each(|h| unsafe { dock::traer_delante(*h) }),
             (Orden::Minimizar, _) => self.ventanas.iter().for_each(|h| dock::alternar(*h, true)),
-            (Orden::CerrarTodo, _) => cerrar(&self.ventanas),
+            (Orden::CerrarTodo, _) => dock::cerrar(&self.ventanas),
             (Orden::Idioma(n), _) => self.ventanas.iter().for_each(|h| unsafe {
                 let _ = SetForegroundWindow(dock::hwnd(*h));
                 let _ = PostMessageW(Some(dock::hwnd(*h)), WM_INPUTLANGCHANGEREQUEST, WPARAM(0), LPARAM(n));
@@ -157,16 +157,10 @@ impl Menu {
             (Orden::Abrir, Some(p)) => archivos::abrir(&p.ruta),
             (Orden::Fijar, Some(p)) => editar(|c| c.tareas.fijados.push(Fijado { nombre: p.nombre.clone(), ruta: p.ruta.clone() })),
             (Orden::Quitar, Some(p)) => editar(|c| c.tareas.fijados.retain(|f| f.ruta != p.ruta)),
-            (Orden::Cerrar, Some(p)) => cerrar(&p.ventanas),
+            (Orden::Cerrar, Some(p)) => dock::cerrar(&p.ventanas),
             _ => {}
         }
     }
-}
-
-fn cerrar(v: &[isize]) {
-    v.iter().for_each(|h| unsafe {
-        let _ = PostMessageW(Some(dock::hwnd(*h)), WM_CLOSE, WPARAM(0), LPARAM(0));
-    });
 }
 
 fn repartir(v: &[usize], tope: usize) -> Vec<usize> {

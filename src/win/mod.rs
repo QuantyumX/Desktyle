@@ -893,6 +893,7 @@ impl App {
         let pilas = self.datos.pilas.as_ref().map_or("sin preguntar".into(), |v| format!("{} conectados, {} con batería", v.len(), v.iter().filter(|a| a.bateria.is_some()).count()));
         let t = format!("{t}Arranque: {}\r\nBarra de Desktyle: {}\r\nAparatos Bluetooth: {pilas}\r\nAnimaciones: {}\r\nNotificaciones: {}\r\nColor en movimiento: {}\r\nEfectos del ratón: {}\r\nPantalla de bloqueo: {}\r\nÚltimo cierre: {}\r\nVentanas con marco de Desktyle: {}\r\n", arranque::informe(), self.tareas.informe(), reloj::informe(), avisos::informe(), movimiento::informe(), estela::informe(), self.fondos.bloqueo.informe(), vida::informe(), self.vestidas_informe());
         let t = format!("{t}Programas de la barra (quién es cada icono <- sus ventanas):\r\n{}", self.tareas.programas.informe());
+        let t = format!("{t}Ventanas de administrador: {}\r\n", dock::informe_de_ordenes());
         let t = format!("{t}Últimos pasos de la tecla Windows:\r\n{}", tecla::pasos());
         let espera = Duration::from_secs(if t == self.informe.0 { 300 } else { 20 });
         if self.informe.1.is_some_and(|i| i.elapsed() < espera) {
